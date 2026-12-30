@@ -5,10 +5,42 @@ let participantId = null;
 let currentPageIndex = 0; // Track current page index to stay in sync
 let currentPage = null;
 let currentScore = 0;
+let currentScores = {};
+let questionPoints = {};
 let participantName = null;
 let participantAvatar = null;
 let quiz = null;
 let submittedAnswers = {}; // Track submitted answers: { question_id: { answer, submission_time, ... } }
+let pendingSubmits = {};
+let lastVersion = -1;
+let stopwatchStarted = {};
+
+function ordinalPlace(place) {
+    const n = Number(place) || 0;
+    const mod100 = n % 100;
+    if (mod100 >= 11 && mod100 <= 13) return n + 'th';
+    if (n % 10 === 1) return n + 'st';
+    if (n % 10 === 2) return n + 'nd';
+    if (n % 10 === 3) return n + 'rd';
+    return n + 'th';
+}
+
+function standingFromScores(scores, pid) {
+    const myScore = (scores && pid && scores[pid] !== undefined) ? Number(scores[pid]) || 0 : currentScore;
+    const values = Object.keys(scores || {}).map(function (id) {
+        return Number(scores[id]) || 0;
+    });
+    if (!values.length) {
+        return { place: 1, behind: null };
+    }
+    const higher = values.filter(function (score) { return score > myScore; });
+    const place = higher.length + 1;
+    if (place === 1) {
+        return { place: 1, behind: null };
+    }
+    const nextUp = Math.min.apply(null, higher);
+    return { place: place, behind: nextUp - myScore };
+}
 
 // Avatar utilities are now in avatar-utils.js (getAvatarEmoji function)
 
@@ -31,6 +63,48 @@ function updateParticipantHeader() {
         scoreEl.textContent = `Score: ${currentScore}`;
         scoreEl.style.cssText = 'font-size: 1.5rem; font-weight: bold; color: #2196F3; margin-left: 1rem;';
     }
+
+    const placeEl = document.getElementById('participant-place');
+    if (placeEl) {
+        const standing = standingFromScores(currentScores, participantId);
+        if (standing.place === 1) {
+            placeEl.textContent = ordinalPlace(1);
+        } else if (standing.behind !== null) {
+            placeEl.textContent = ordinalPlace(standing.place) + ' · ' + standing.behind + ' behind';
+        } else {
+            placeEl.textContent = '';
+        }
+    }
+    updateQuestionPointsDisplay();
+}
+
+function updateQuestionPointsDisplay() {
+    document.querySelectorAll('[id^="question-"]').forEach(function (questionEl) {
+        const questionId = questionEl.id.replace('question-', '');
+        let pointsEl = questionEl.querySelector('.question-points');
+        if (questionPoints[questionId] === undefined) {
+            if (pointsEl) pointsEl.remove();
+            return;
+        }
+        if (!pointsEl) {
+            pointsEl = document.createElement('div');
+            pointsEl.className = 'question-points';
+            const title = questionEl.querySelector('.question-title');
+            if (title) {
+                title.style.display = 'flex';
+                title.style.justifyContent = 'space-between';
+                title.style.alignItems = 'baseline';
+                title.style.gap = '0.5rem';
+                title.appendChild(pointsEl);
+            } else if (questionEl.firstChild) {
+                questionEl.insertBefore(pointsEl, questionEl.firstChild);
+            } else {
+                questionEl.appendChild(pointsEl);
+            }
+        }
+        const pts = questionPoints[questionId];
+        pointsEl.textContent = pts + (pts === 1 ? ' pt' : ' pts');
+    });
 }
 
 document.addEventListener('DOMContentLoaded', () => {
@@ -41,13 +115,19 @@ document.addEventListener('DOMContentLoaded', () => {
     
     // Get participant info from URL or session
     const urlParams = new URLSearchParams(window.location.search);
-    const name = urlParams.get('name');
-    const avatar = urlParams.get('avatar');
-    const rejoinId = urlParams.get('rejoin');
+    const previewSlot = urlParams.get('preview_slot');
+    function participantStorageKey(name) {
+        return previewSlot ? ('preview_' + window.roomCode + '_' + previewSlot + '_' + name) : name;
+    }
+    const name = urlParams.get('name') || sessionStorage.getItem(participantStorageKey('participant_name'));
+    const avatar = urlParams.get('avatar') || sessionStorage.getItem(participantStorageKey('participant_avatar'));
+    const rejoinId = urlParams.get('rejoin') || sessionStorage.getItem(participantStorageKey('participant_id'));
     
     // Store name and avatar if available from URL (for new joins)
     if (name) participantName = name;
     if (avatar) participantAvatar = avatar;
+    if (name) sessionStorage.setItem(participantStorageKey('participant_name'), name);
+    if (avatar) sessionStorage.setItem(participantStorageKey('participant_avatar'), avatar);
     
     // Update header immediately if we have the info
     updateParticipantHeader();
@@ -66,7 +146,7 @@ document.addEventListener('DOMContentLoaded', () => {
 
     socket.on('connect', () => {
         console.log('[Participant] Socket connected via', socket.io.engine.transport.name);
-        if (rejoinId) {
+        if (rejoinId && (!name || !avatar)) {
             socket.emit('participant_join', {
                 room_code: window.roomCode,
                 participant_id: rejoinId
@@ -86,7 +166,9 @@ document.addEventListener('DOMContentLoaded', () => {
 
     socket.on('joined_room', (data) => {
         participantId = data.participant_id;
-        sessionStorage.setItem('participant_id', participantId);
+        sessionStorage.setItem(participantStorageKey('participant_id'), participantId);
+        if (participantName) sessionStorage.setItem(participantStorageKey('participant_name'), participantName);
+        if (participantAvatar) sessionStorage.setItem(participantStorageKey('participant_avatar'), participantAvatar);
         
         // Update participant info from server (especially for rejoins)
         if (data.participant_name) {
@@ -99,6 +181,12 @@ document.addEventListener('DOMContentLoaded', () => {
         // Update score from server (important for rejoins)
         if (data.participant_score !== undefined) {
             currentScore = data.participant_score;
+        }
+        if (data.scores) {
+            currentScores = data.scores;
+        }
+        if (data.question_points) {
+            questionPoints = data.question_points;
         }
         
         // Always update header after receiving data
@@ -117,12 +205,25 @@ document.addEventListener('DOMContentLoaded', () => {
         if (data.current_page !== undefined) {
             currentPageIndex = data.current_page;
         }
+        pendingSubmits = {};
+        if (data.version !== undefined) {
+            lastVersion = data.version;
+        }
+        stopwatchStarted = data.stopwatch_started || {};
         renderPage(currentPageIndex, data.page);
+        restoreStartedStopwatches();
+        updateQuestionPointsDisplay();
+    });
+
+    socket.on('answer_accepted', (data) => {
+        if (data && data.question_id) {
+            delete pendingSubmits[data.question_id];
+        }
     });
     
     socket.on('error', (data) => {
         console.error('Socket error:', data);
-        if (data.message) {
+        if (data && data.message) {
             // If it's a "not running" error, show the error page
             if (data.message.includes('not running') || data.message.includes('not found')) {
                 showQuizNotRunning();
@@ -130,7 +231,10 @@ document.addEventListener('DOMContentLoaded', () => {
                 // Duplicate name+avatar combo - redirect back to join page with error
                 const errorMsg = encodeURIComponent(data.message);
                 window.location.href = (window.APP_BASE_PATH || '') + `/join?error=${errorMsg}&room=${encodeURIComponent(window.roomCode)}`;
+            } else if (data.message.includes('already submitted')) {
+                // Duplicate click after a successful first submit.
             } else {
+                rollbackPendingSubmit(data.question_id);
                 alert('Error: ' + data.message);
             }
         }
@@ -148,15 +252,102 @@ document.addEventListener('DOMContentLoaded', () => {
         if (data.page_index !== undefined) {
             currentPageIndex = data.page_index;
         }
+        if (data.version !== undefined) {
+            lastVersion = data.version;
+        }
+        stopwatchStarted = data.stopwatch_started || {};
         renderPage(currentPageIndex, data.page);
+        restoreStartedStopwatches();
+        updateQuestionPointsDisplay();
     });
 
     socket.on('score_updated', (data) => {
-        if (data.scores[participantId] !== undefined) {
-            currentScore = data.scores[participantId];
-            updateParticipantHeader();
+        if (data.scores) {
+            currentScores = data.scores;
         }
+        if (data.scores && participantId && data.scores[participantId] !== undefined) {
+            currentScore = data.scores[participantId];
+        }
+        updateParticipantHeader();
     });
+
+    socket.on('participant_score_detail', (data) => {
+        if (data.scores) {
+            currentScores = data.scores;
+            if (participantId && data.scores[participantId] !== undefined) {
+                currentScore = data.scores[participantId];
+            }
+        }
+        if (data.question_points) {
+            questionPoints = data.question_points;
+        }
+        updateParticipantHeader();
+    });
+
+    setInterval(function () {
+        if (!participantId) return;
+        const url = (window.APP_BASE_PATH || '') + '/api/rooms/' + encodeURIComponent(window.roomCode) + '/state?participant_id=' + encodeURIComponent(participantId);
+        fetch(url, { cache: 'no-store' })
+            .then(function (res) {
+                if (res.status === 404) {
+                    showQuizNotRunning();
+                    return null;
+                }
+                return res.ok ? res.json() : null;
+            })
+            .then(function (data) {
+                if (!data) return;
+                if (data.scores) {
+                    currentScores = data.scores;
+                }
+                if (data.question_points) {
+                    questionPoints = data.question_points;
+                }
+                if (data.scores && data.scores[participantId] !== undefined) {
+                    currentScore = data.scores[participantId];
+                }
+                updateParticipantHeader();
+                if (data.version !== undefined && lastVersion >= 0 && data.version !== lastVersion) {
+                    lastVersion = data.version;
+                    socket.emit('participant_join', {
+                        room_code: window.roomCode,
+                        participant_id: participantId,
+                        name: participantName,
+                        avatar: participantAvatar
+                    });
+                    return;
+                }
+                if (data.version !== undefined) {
+                    lastVersion = data.version;
+                }
+                if (data.stopwatch_started) {
+                    stopwatchStarted = data.stopwatch_started;
+                    restoreStartedStopwatches();
+                }
+                if (data.visibility) {
+                    Object.keys(data.visibility).forEach(function (elementId) {
+                        const questionContainer = document.getElementById('question-' + elementId);
+                        if (!questionContainer) return;
+                        if (data.visibility[elementId]) {
+                            questionContainer.style.display = 'block';
+                            questionContainer.style.visibility = 'visible';
+                        } else {
+                            questionContainer.style.display = 'none';
+                            questionContainer.style.visibility = 'hidden';
+                        }
+                    });
+                }
+                if (data.current_page !== undefined && data.current_page !== currentPageIndex) {
+                    socket.emit('participant_join', {
+                        room_code: window.roomCode,
+                        participant_id: participantId,
+                        name: participantName,
+                        avatar: participantAvatar
+                    });
+                }
+            })
+            .catch(function () {});
+    }, 2500);
 
     socket.on('quiz_ended', (data) => {
         renderFinalResults(data.final_rankings);
@@ -222,6 +413,11 @@ document.addEventListener('DOMContentLoaded', () => {
             // Find the question container
             const questionContainer = document.getElementById(`question-${data.question_id}`);
             if (questionContainer) {
+                stopwatchStarted[data.question_id] = true;
+                if (typeof questionContainer.startStopwatch === 'function') {
+                    questionContainer.startStopwatch();
+                    return;
+                }
                 // Find the stopwatch container
                 const stopwatchContainer = questionContainer.querySelector('.stopwatch-container');
                 if (stopwatchContainer) {
@@ -251,8 +447,65 @@ document.addEventListener('DOMContentLoaded', () => {
     });
 });
 
+function captureParticipantDrafts() {
+    const drafts = {};
+    const container = document.getElementById('participant-content');
+    if (!container) return drafts;
+    container.querySelectorAll('[id^="question-"]').forEach(function (questionEl) {
+        const questionId = questionEl.id.replace('question-', '');
+        if (submittedAnswers[questionId] || pendingSubmits[questionId]) return;
+        const textInput = questionEl.querySelector('.answer-text-input');
+        const selectedRadio = questionEl.querySelector('input[type="radio"]:checked');
+        const checkedBoxes = Array.from(questionEl.querySelectorAll('input[type="checkbox"]:checked')).map(function (cb) {
+            return cb.value;
+        });
+        if (textInput && textInput.value) {
+            drafts[questionId] = { type: 'text', value: textInput.value };
+        } else if (selectedRadio) {
+            drafts[questionId] = { type: 'radio', value: selectedRadio.value };
+        } else if (checkedBoxes.length) {
+            drafts[questionId] = { type: 'checkbox', value: checkedBoxes };
+        }
+    });
+    return drafts;
+}
+
+function restoreParticipantDrafts(drafts) {
+    Object.keys(drafts || {}).forEach(function (questionId) {
+        const questionEl = document.getElementById('question-' + questionId);
+        const draft = drafts[questionId];
+        if (!questionEl || !draft) return;
+        if (draft.type === 'text') {
+            const textInput = questionEl.querySelector('.answer-text-input');
+            if (textInput) textInput.value = draft.value;
+        } else if (draft.type === 'radio') {
+            questionEl.querySelectorAll('input[type="radio"]').forEach(function (radio) {
+                if (radio.value === draft.value) radio.checked = true;
+            });
+        } else if (draft.type === 'checkbox' && Array.isArray(draft.value)) {
+            questionEl.querySelectorAll('input[type="checkbox"]').forEach(function (box) {
+                if (draft.value.indexOf(box.value) !== -1) box.checked = true;
+            });
+        }
+    });
+}
+
+function restoreStartedStopwatches() {
+    Object.keys(stopwatchStarted || {}).forEach(function (questionId) {
+        const questionContainer = document.getElementById('question-' + questionId);
+        if (questionContainer && typeof questionContainer.startStopwatch === 'function') {
+            const startedAt = stopwatchStarted[questionId];
+            const elapsedMs = (typeof startedAt === 'number')
+                ? Math.max(0, Date.now() - (startedAt * 1000))
+                : 0;
+            questionContainer.startStopwatch(elapsedMs);
+        }
+    });
+}
+
 function renderPage(pageIndex, page) {
     const container = document.getElementById('participant-content');
+    const drafts = captureParticipantDrafts();
     
     if (!page) {
         container.innerHTML = '<div class="question-container">Waiting for quiz to start...</div>';
@@ -400,16 +653,7 @@ function renderPage(pageIndex, page) {
                 submittedAnswer: submittedAnswer // Pass submitted answer if exists
             });
             
-            // Set up submit handlers for the rendered elements
             const submitBtns = renderedEl?.querySelectorAll?.('.submit-answer-btn') || [];
-            submitBtns.forEach(btn => {
-                btn.addEventListener('click', () => {
-                    const questionId = btn.dataset.questionId;
-                    const answerType = btn.dataset.answerType;
-                    submitAnswer(questionId, answerType, btn);
-                });
-            });
-            
             // Only warn if there are no submit buttons AND it's not a stopwatch (which doesn't need one)
             if (submitBtns.length === 0 && answerType !== 'stopwatch') {
                 console.warn(`No submit buttons found for answer_input of question ${question.id}`);
@@ -463,11 +707,38 @@ function renderPage(pageIndex, page) {
     if (questionElements.length === 0) {
         container.innerHTML = '<div style="text-align: center; padding: 2rem; color: white; font-size: 1.2rem;">No questions on this page</div>';
     }
+    restoreParticipantDrafts(drafts);
+    updateQuestionPointsDisplay();
 }
 
 
+function rollbackPendingSubmit(questionId) {
+    const ids = questionId ? [questionId] : Object.keys(pendingSubmits);
+    ids.forEach(function (qid) {
+        if (!pendingSubmits[qid]) return;
+        delete pendingSubmits[qid];
+        delete submittedAnswers[qid];
+        const questionContainer = document.getElementById(`question-${qid}`);
+        if (!questionContainer) return;
+        questionContainer.style.opacity = '';
+        questionContainer.style.backgroundColor = '';
+        questionContainer.style.pointerEvents = '';
+        questionContainer.querySelectorAll('input, button').forEach(function (el) {
+            el.disabled = false;
+        });
+        const msg = questionContainer.querySelector('.submitted-message');
+        if (msg) msg.remove();
+        const submitBtn = questionContainer.querySelector('.submit-answer-btn');
+        if (submitBtn) {
+            submitBtn.disabled = false;
+            submitBtn.textContent = 'Submit';
+        }
+    });
+}
+
 function submitAnswer(questionId, answerType, buttonElement, customAnswer = null) {
     if (!participantId) return;
+    if (submittedAnswers[questionId] || pendingSubmits[questionId]) return;
     
     let answer = customAnswer;
     const questionContainer = document.getElementById(`question-${questionId}`);
@@ -490,7 +761,11 @@ function submitAnswer(questionId, answerType, buttonElement, customAnswer = null
     if (answer === null || answer === undefined || answer === '') {
         return;
     }
+    if (Array.isArray(answer) && answer.length === 0) {
+        return;
+    }
     
+    pendingSubmits[questionId] = true;
     // Update submittedAnswers immediately so the UI reflects the submission
     submittedAnswers[questionId] = {
         answer: answer,
@@ -584,7 +859,7 @@ function showQuizNotRunning() {
     errorDiv.appendChild(roomCodeEl);
     
     const backButton = document.createElement('a');
-    backButton.href = '/join';
+    backButton.href = (window.appUrl || function(path) { return (window.APP_BASE_PATH || '') + path; })('/join');
     backButton.textContent = 'Join a Different Quiz';
     backButton.style.cssText = 'display: inline-block; padding: 1rem 2rem; background: #667eea; color: white; text-decoration: none; border-radius: 8px; font-size: 1.1rem; font-weight: 500; margin-top: 1rem;';
     errorDiv.appendChild(backButton);

@@ -1,0 +1,42 @@
+{% extends "base.html" %}
+
+{% block extra_head %}
+<link rel="stylesheet" href="{{ url_for('static', filename='css/preview.css') }}">
+{% endblock %}
+
+{% block content %}
+<button type="button" id="preview-refresh-btn" class="preview-refresh-btn">Refresh</button>
+<div id="preview-mobile-tabs" class="preview-mobile-tabs">
+    <button type="button" class="preview-mobile-tab active" data-preview-tab="display">Display</button>
+    <button type="button" class="preview-mobile-tab" data-preview-tab="participant">Participant</button>
+    <button type="button" class="preview-mobile-tab" data-preview-tab="control">Control</button>
+</div>
+<div id="preview-shell">
+    <div id="preview-display-pane">
+        <iframe id="preview-display-frame" title="Display preview" src="{{ url_for('main.display', room_code=room_code) }}"></iframe>
+    </div>
+    <div id="preview-splitter-vertical" class="preview-splitter preview-splitter-vertical" role="separator" aria-orientation="vertical" aria-label="Resize display and sidebar" title="Drag to resize"></div>
+    <aside id="preview-sidebar">
+        <section id="preview-participants-pane">
+            <div id="preview-participant-tabs">
+                <div id="preview-participant-tab-list"></div>
+                <button type="button" id="preview-add-participant-btn" class="preview-add-participant" title="Add participant">+</button>
+            </div>
+            <div id="preview-participant-frames"></div>
+        </section>
+        <div id="preview-splitter-horizontal" class="preview-splitter preview-splitter-horizontal" role="separator" aria-orientation="horizontal" aria-label="Resize participants and control" title="Drag to resize"></div>
+        <section id="preview-control-pane">
+            <iframe id="preview-control-frame" title="Control preview" src="{{ url_for('main.control', room_code=room_code) }}?preview=1"></iframe>
+        </section>
+    </aside>
+</div>
+{% endblock %}
+
+{% block scripts %}
+<script>
+    window.roomCode = '{{ room_code }}';
+</script>
+<script src="{{ url_for('static', filename='js/url-utils.js') }}"></script>
+<script src="{{ url_for('static', filename='js/avatar-utils.js') }}"></script>
+<script src="{{ url_for('static', filename='js/preview.js') }}"></script>
+{% endblock %}

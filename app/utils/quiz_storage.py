@@ -2,9 +2,17 @@
 Quiz storage utilities.
 """
 import json
+import re
 import uuid
 from pathlib import Path
 from flask import current_app
+from app.utils.file_utils import write_json_atomic
+
+_QUIZ_ID_RE = re.compile(r'^[A-Za-z0-9._-]+$')
+
+
+def is_safe_quiz_id(quiz_id):
+    return bool(quiz_id) and isinstance(quiz_id, str) and bool(_QUIZ_ID_RE.match(quiz_id)) and '..' not in quiz_id
 
 def get_quizes_folder():
     """Get the quizes folder path."""
@@ -23,7 +31,10 @@ def save_quiz(quiz_id, quiz_data, force_recreate=False):
         force_recreate: If True, delete the old file and create a new one from scratch
     """
     try:
-        quizes_folder = get_quizes_folder()
+        if not is_safe_quiz_id(quiz_id):
+            return {'success': False, 'error': 'Invalid quiz ID'}
+
+        quizes_folder = Path(get_quizes_folder()).resolve()
         quizes_folder.mkdir(exist_ok=True)
         
         # Ensure quiz_data has an id
@@ -34,15 +45,11 @@ def save_quiz(quiz_id, quiz_data, force_recreate=False):
             quiz_data['name'] = 'Untitled Quiz'
         
         # Save to file using ID
-        quiz_file = quizes_folder / f'{quiz_id}.json'
-        
-        # If force_recreate is True, delete the old file first
-        if force_recreate and quiz_file.exists():
-            quiz_file.unlink()
-        
-        # Write the quiz data to file
-        with open(quiz_file, 'w', encoding='utf-8') as f:
-            json.dump(quiz_data, f, indent=2, ensure_ascii=False)
+        quiz_file = (quizes_folder / f'{quiz_id}.json').resolve()
+        if quizes_folder not in quiz_file.parents:
+            return {'success': False, 'error': 'Invalid quiz ID'}
+
+        write_json_atomic(quiz_file, quiz_data)
         
         return {'success': True, 'id': quiz_id}
     except Exception as e:
@@ -178,17 +185,20 @@ def normalize_quiz_to_new_format(quiz_data):
 def load_quiz(quiz_id):
     """Load a quiz from a JSON file by ID and normalize it to the new format."""
     try:
-        quizes_folder = get_quizes_folder()
-        quiz_file = quizes_folder / f'{quiz_id}.json'
+        if not is_safe_quiz_id(quiz_id):
+            return None
+        quizes_folder = Path(get_quizes_folder()).resolve()
+        quiz_file = (quizes_folder / f'{quiz_id}.json').resolve()
+        if quizes_folder not in quiz_file.parents:
+            return None
         
         if not quiz_file.exists():
             return None
         
         with open(quiz_file, 'r', encoding='utf-8') as f:
             quiz_data = json.load(f)
-            # Ensure ID is set
-            if 'id' not in quiz_data:
-                quiz_data['id'] = quiz_id
+            # Filename stem is the authoritative quiz ID
+            quiz_data['id'] = quiz_id
             
             # Normalize to new format
             quiz_data = normalize_quiz_to_new_format(quiz_data)
@@ -226,22 +236,9 @@ def list_quizes(username=None):
             try:
                 with open(quiz_file, 'r', encoding='utf-8') as f:
                     quiz_data = json.load(f)
-                    quiz_id = quiz_data.get('id', quiz_file.stem)
-                    
-                    # CRITICAL: Ensure ID is always present and valid
-                    if not quiz_id or not isinstance(quiz_id, str) or len(quiz_id.strip()) == 0:
-                        # Fallback to filename stem if ID is missing/invalid
-                        quiz_id = quiz_file.stem
-                    
+                    quiz_id = quiz_file.stem
                     quiz_creator = quiz_data.get('creator')
                     is_public = quiz_data.get('public', False)
-                    
-                    # Ensure ID is set in quiz data (for backwards compatibility with old files)
-                    if 'id' not in quiz_data or quiz_data['id'] != quiz_id:
-                        quiz_data['id'] = quiz_id
-                        # Save with ID for future loads
-                        with open(quiz_file, 'w', encoding='utf-8') as wf:
-                            json.dump(quiz_data, wf, indent=2, ensure_ascii=False)
                     
                     # If username provided, filter by creator or public status
                     if username:
@@ -272,8 +269,12 @@ def list_quizes(username=None):
 def delete_quiz(quiz_id):
     """Delete a quiz file by ID."""
     try:
-        quizes_folder = get_quizes_folder()
-        quiz_file = quizes_folder / f'{quiz_id}.json'
+        if not is_safe_quiz_id(quiz_id):
+            return {'success': False, 'error': 'Invalid quiz ID'}
+        quizes_folder = Path(get_quizes_folder()).resolve()
+        quiz_file = (quizes_folder / f'{quiz_id}.json').resolve()
+        if quizes_folder not in quiz_file.parents:
+            return {'success': False, 'error': 'Invalid quiz ID'}
         
         if not quiz_file.exists():
             return {'success': False, 'error': 'Quiz not found'}

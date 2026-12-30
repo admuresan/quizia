@@ -3,10 +3,31 @@ Media storage utilities.
 """
 import json
 import re
+import uuid
 from pathlib import Path
+from threading import Lock
 from flask import current_app
+from urllib.parse import urlparse
+from datetime import datetime, timezone
 import os
 import shutil
+from app.utils.file_utils import read_json, write_json_atomic
+
+_metadata_lock = Lock()
+
+def _utc_now_iso():
+    return datetime.now(timezone.utc).replace(microsecond=0).isoformat().replace('+00:00', 'Z')
+
+def _created_at_from_meta_or_path(file_meta, file_path=None):
+    created_at = (file_meta or {}).get('created_at')
+    if created_at:
+        return created_at
+    if file_path is not None:
+        try:
+            return datetime.fromtimestamp(file_path.stat().st_mtime, timezone.utc).replace(microsecond=0).isoformat().replace('+00:00', 'Z')
+        except OSError:
+            return None
+    return None
 
 def get_uploads_folder():
     """Get the uploads folder path."""
@@ -22,24 +43,21 @@ def get_media_metadata_file():
     return uploads_folder / '.media_metadata.json'
 
 def _load_media_metadata():
-    """Load media metadata."""
+    """Load media metadata. A corrupt file is left untouched so ownership is not wiped."""
     metadata_file = get_media_metadata_file()
-    if metadata_file.exists():
-        try:
-            with open(metadata_file, 'r', encoding='utf-8') as f:
-                return json.load(f)
-        except:
-            return {}
-    return {}
+    if not metadata_file.exists():
+        return {}
+    data = read_json(metadata_file, default=None)
+    if not isinstance(data, dict):
+        raise ValueError('Media metadata is unreadable')
+    return data
 
 def _save_media_metadata(metadata):
     """Save media metadata."""
     metadata_file = get_media_metadata_file()
     uploads_folder = get_uploads_folder()
     uploads_folder.mkdir(exist_ok=True)
-    
-    with open(metadata_file, 'w', encoding='utf-8') as f:
-        json.dump(metadata, f, indent=2, ensure_ascii=False)
+    write_json_atomic(Path(metadata_file), metadata)
 
 def save_media_file(filename, file_content, username, public=False):
     """Save a media file and track metadata."""
@@ -125,7 +143,8 @@ def save_media_file(filename, file_content, username, public=False):
             'original_name': original_name,
             'creator': username,
             'public': public,
-            'size': os.path.getsize(file_path)
+            'size': os.path.getsize(file_path),
+            'created_at': _utc_now_iso()
         }
         _save_media_metadata(metadata)
         
@@ -133,28 +152,56 @@ def save_media_file(filename, file_content, username, public=False):
     except Exception as e:
         return {'success': False, 'error': str(e)}
 
+def save_media_link(url, display_name, username, public=False, media_type='video'):
+    """Store a remote media URL without downloading the file."""
+    try:
+        cleaned = (url or '').strip()
+        parsed = urlparse(cleaned)
+        if parsed.scheme not in ('http', 'https') or not parsed.netloc:
+            return {'success': False, 'error': 'Video URL must start with http:// or https://'}
+
+        name = (display_name or '').strip() or cleaned
+        link_id = 'link_' + uuid.uuid4().hex
+        with _metadata_lock:
+            metadata = _load_media_metadata()
+            metadata[link_id] = {
+                'original_name': name,
+                'creator': username,
+                'public': public,
+                'size': 0,
+                'source': 'link',
+                'url': cleaned,
+                'media_type': media_type or 'video',
+                'created_at': _utc_now_iso()
+            }
+            _save_media_metadata(metadata)
+        return {'success': True, 'filename': link_id, 'url': cleaned}
+    except Exception as e:
+        return {'success': False, 'error': str(e)}
+
 def delete_media_file(filename, username):
     """Delete a media file (only creator can delete)."""
     try:
-        uploads_folder = get_uploads_folder()
-        file_path = uploads_folder / filename
-        
-        if not file_path.exists():
+        file_path = get_media_file_path(filename)
+        safe_name = file_path.name
+        if safe_name in ('.media_metadata.json', '__missing__'):
             return {'success': False, 'error': 'File not found'}
-        
-        # Check metadata
-        metadata = _load_media_metadata()
-        file_meta = metadata.get(filename)
-        
-        if file_meta and file_meta.get('creator') != username:
-            return {'success': False, 'error': 'Only the creator can delete this file'}
-        
-        # Delete file
-        file_path.unlink()
-        
-        # Update metadata
-        if filename in metadata:
-            del metadata[filename]
+
+        with _metadata_lock:
+            metadata = _load_media_metadata()
+            file_meta = metadata.get(safe_name)
+            if not file_meta:
+                return {'success': False, 'error': 'File not found in metadata'}
+            if file_meta.get('creator') != username:
+                return {'success': False, 'error': 'Only the creator can delete this file'}
+            if file_meta.get('source') == 'link':
+                del metadata[safe_name]
+                _save_media_metadata(metadata)
+                return {'success': True}
+            if not file_path.exists():
+                return {'success': False, 'error': 'File not found'}
+            file_path.unlink()
+            del metadata[safe_name]
             _save_media_metadata(metadata)
         
         return {'success': True}
@@ -169,6 +216,7 @@ def list_media_files(username=None, include_reference_count=False):
         
         metadata = _load_media_metadata()
         files = []
+        reference_map = build_media_reference_map(username) if include_reference_count else {}
         
         for file_path in uploads_folder.iterdir():
             if file_path.is_file() and file_path.name != '.media_metadata.json':
@@ -184,10 +232,13 @@ def list_media_files(username=None, include_reference_count=False):
                             'original_name': file_meta.get('original_name', file_path.name),
                             'creator': file_creator,
                             'public': is_public,
-                            'size': file_meta.get('size', file_path.stat().st_size)
+                            'size': file_meta.get('size', file_path.stat().st_size),
+                            'created_at': _created_at_from_meta_or_path(file_meta, file_path)
                         }
                         if include_reference_count:
-                            file_info['reference_count'] = count_media_references(file_path.name)
+                            refs = reference_map.get(file_path.name, [])
+                            file_info['referenced_quizzes'] = refs
+                            file_info['reference_count'] = len(refs)
                         files.append(file_info)
                 else:
                     # No filtering, return all
@@ -196,11 +247,39 @@ def list_media_files(username=None, include_reference_count=False):
                         'original_name': file_meta.get('original_name', file_path.name),
                         'creator': file_creator,
                         'public': is_public,
-                        'size': file_meta.get('size', file_path.stat().st_size)
+                        'size': file_meta.get('size', file_path.stat().st_size),
+                        'created_at': _created_at_from_meta_or_path(file_meta, file_path)
                     }
                     if include_reference_count:
-                        file_info['reference_count'] = count_media_references(file_path.name)
+                        refs = reference_map.get(file_path.name, [])
+                        file_info['referenced_quizzes'] = refs
+                        file_info['reference_count'] = len(refs)
                     files.append(file_info)
+
+        listed = {item['filename'] for item in files}
+        for link_id, file_meta in metadata.items():
+            if file_meta.get('source') != 'link' or link_id in listed:
+                continue
+            file_creator = file_meta.get('creator')
+            is_public = file_meta.get('public', False)
+            if username and file_creator != username and not is_public:
+                continue
+            file_info = {
+                'filename': link_id,
+                'original_name': file_meta.get('original_name', link_id),
+                'creator': file_creator,
+                'public': is_public,
+                'size': file_meta.get('size', 0),
+                'source': 'link',
+                'url': file_meta.get('url', ''),
+                'media_type': file_meta.get('media_type', 'video'),
+                'created_at': _created_at_from_meta_or_path(file_meta)
+            }
+            if include_reference_count:
+                refs = reference_map.get(link_id, [])
+                file_info['referenced_quizzes'] = refs
+                file_info['reference_count'] = len(refs)
+            files.append(file_info)
         
         return files
     except Exception as e:
@@ -208,8 +287,14 @@ def list_media_files(username=None, include_reference_count=False):
 
 def get_media_file_path(filename):
     """Get the full path to a media file."""
-    uploads_folder = get_uploads_folder()
-    return uploads_folder / filename
+    uploads_folder = Path(get_uploads_folder()).resolve()
+    safe_name = Path(str(filename or '')).name
+    if not safe_name or safe_name in ('.', '..'):
+        return uploads_folder / '__missing__'
+    file_path = (uploads_folder / safe_name).resolve()
+    if uploads_folder not in file_path.parents and file_path != uploads_folder:
+        return uploads_folder / '__missing__'
+    return file_path
 
 def toggle_media_public(filename, username):
     """Toggle public status of a media file (only creator can toggle)."""
@@ -259,35 +344,44 @@ def rename_media_display_name(filename, new_display_name, username):
     except Exception as e:
         return {'success': False, 'error': str(e)}
 
-def count_media_references(filename):
-    """Count how many quizzes reference a media file."""
+def build_media_reference_map(username=None):
+    """Map each media filename to the quizzes that reference it."""
+    reference_map = {}
     try:
         from app.utils.quiz_storage import get_quizes_folder, load_quiz
         from app.utils.migration import extract_media_references
-        
+
         quizes_folder = get_quizes_folder()
         if not quizes_folder.exists():
-            return 0
-        
-        count = 0
+            return reference_map
+
         for quiz_file in quizes_folder.glob('*.json'):
             try:
                 quiz_data = load_quiz(quiz_file.stem)
                 if not quiz_data:
                     continue
-                
-                # Extract all media references from this quiz
-                media_refs = extract_media_references(quiz_data)
-                
-                # Check if this filename is referenced
-                if filename in media_refs:
-                    count += 1
-            except:
+                quiz_creator = quiz_data.get('creator')
+                is_public = quiz_data.get('public', False)
+                if username and quiz_creator != username and not is_public:
+                    continue
+                quiz_info = {
+                    'id': quiz_file.stem,
+                    'name': quiz_data.get('name') or 'Untitled Quiz'
+                }
+                for filename in extract_media_references(quiz_data):
+                    reference_map.setdefault(filename, []).append(quiz_info)
+            except Exception:
                 continue
-        
-        return count
-    except Exception as e:
-        return 0
+
+        for filename, quizzes in reference_map.items():
+            quizzes.sort(key=lambda item: ((item.get('name') or '').lower(), item.get('id') or ''))
+        return reference_map
+    except Exception:
+        return reference_map
+
+def count_media_references(filename):
+    """Count how many quizzes reference a media file."""
+    return len(build_media_reference_map().get(filename, []))
 
 
 

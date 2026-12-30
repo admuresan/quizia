@@ -6,6 +6,7 @@ import hashlib
 from pathlib import Path
 from datetime import datetime
 import uuid
+from app.utils.file_utils import write_json_atomic
 
 AUTH_FILE = Path(__file__).parent.parent / 'data' / 'auth.json'
 REQUESTS_FILE = Path(__file__).parent.parent / 'data' / 'requests.json'
@@ -38,16 +39,13 @@ def _load_auth():
             _save_auth(default_data)
             return default_data
     except (json.JSONDecodeError, IOError, OSError) as e:
-        # File is corrupted or can't be read, recreate it
-        default_data = {'users': {}}
-        _save_auth(default_data)
-        return default_data
+        print(f'Warning: failed to read auth data: {e}')
+        return {'users': {}}
 
 def _save_auth(data):
     """Save authentication data."""
     _ensure_data_dir()
-    with open(AUTH_FILE, 'w') as f:
-        json.dump(data, f, indent=2)
+    write_json_atomic(AUTH_FILE, data)
 
 def _load_requests():
     """Load account requests."""
@@ -67,16 +65,13 @@ def _load_requests():
             _save_requests(default_data)
             return default_data
     except (json.JSONDecodeError, IOError, OSError) as e:
-        # File is corrupted or can't be read, recreate it
-        default_data = {'requests': []}
-        _save_requests(default_data)
-        return default_data
+        print(f'Warning: failed to read account requests: {e}')
+        return {'requests': []}
 
 def _save_requests(data):
     """Save account requests."""
     _ensure_data_dir()
-    with open(REQUESTS_FILE, 'w') as f:
-        json.dump(data, f, indent=2)
+    write_json_atomic(REQUESTS_FILE, data)
 
 def _hash_password(password):
     """Hash a password."""
@@ -193,7 +188,16 @@ def login(username, password):
 def get_account_requests():
     """Get all account requests."""
     requests_data = _load_requests()
-    return [req for req in requests_data['requests'] if req['status'] == 'pending']
+    pending = []
+    for req in requests_data['requests']:
+        if req.get('status') == 'pending':
+            pending.append({
+                'id': req.get('id'),
+                'username': req.get('username'),
+                'status': req.get('status'),
+                'requested_at': req.get('requested_at')
+            })
+    return pending
 
 def get_all_quizmasters():
     """Get all quizmaster accounts."""

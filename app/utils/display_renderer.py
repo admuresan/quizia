@@ -87,7 +87,7 @@ async def render_display_page(room_code, base_url='http://127.0.0.1:6005'):
                 await page.set_viewport_size({"width": 1920, "height": 1080})
                 
                 # Navigate to display page
-                display_url = f"{base_url}/display/{room_code}"
+                display_url = f"{base_url}/display/{room_code}?snapshot=1"
                 print(f"[Display Renderer] Navigating to {display_url}")
                 
                 try:
@@ -164,6 +164,13 @@ async def render_display_page(room_code, base_url='http://127.0.0.1:6005'):
                         # Final fallback: short wait
                         await page.wait_for_timeout(300)
                 
+                # Main-image results are drawn on the quiz image instead of the overlay.
+                try:
+                    await page.wait_for_selector('[data-main-image-click-ready="true"]', timeout=800, state='attached')
+                    print("[Display Renderer] Main image click marks ready")
+                except Exception:
+                    pass
+
                 # Check if there's an answer display overlay and wait for it to be ready
                 overlay_present = False
                 try:
@@ -345,7 +352,7 @@ try:
         page = browser.new_page()
         page.set_viewport_size({{"width": 1920, "height": 1080}})
         
-        display_url = f"{{base_url}}/display/{{room_code}}"
+        display_url = f"{{base_url}}/display/{{room_code}}?snapshot=1"
         print(f"[Subprocess] Navigating to {{display_url}}", flush=True)
         
         try:

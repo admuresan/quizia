@@ -29,6 +29,12 @@ QuestionTypes.Radio.ParticipantView = (function() {
         
         const optionsDiv = document.createElement('div');
         optionsDiv.style.cssText = 'display: flex; flex-direction: column; gap: 0.5rem;';
+        if (!options_list.length) {
+            const waiting = document.createElement('div');
+            waiting.textContent = 'Waiting for answers...';
+            waiting.style.cssText = 'color: #666; font-style: italic;';
+            optionsDiv.appendChild(waiting);
+        }
         options_list.forEach((option, index) => {
             const label = document.createElement('label');
             label.style.cssText = 'display: flex; align-items: center; gap: 0.5rem; cursor: pointer; padding: 0.25rem;';

@@ -436,34 +436,17 @@
             
             // Helper to convert viewport coordinates to canvas coordinates
             const getCanvasCoords = (clientX, clientY) => {
+                if (Editor.Utils && Editor.Utils.getCanvasCoordinates) {
+                    return Editor.Utils.getCanvasCoordinates(clientX, clientY);
+                }
                 const displayableArea = document.getElementById('displayable-area');
                 if (!displayableArea) return { x: clientX, y: clientY };
-                
-                const settings = this.getCurrentViewSettings ? this.getCurrentViewSettings() : null;
-                const zoom = settings ? (settings.zoom || 100) : 100;
-                const zoomFactor = zoom / 100;
-                const canvasWidth = settings ? (settings.canvas_width || 1920) : 1920;
-                const canvasHeight = settings ? (settings.canvas_height || 1080) : 1080;
-                
                 const areaRect = displayableArea.getBoundingClientRect();
-                const mouseXRelativeToArea = clientX - areaRect.left;
-                const mouseYRelativeToArea = clientY - areaRect.top;
-                
-                const visibleCenterX = areaRect.width / 2;
-                const visibleCenterY = areaRect.height / 2;
-                
-                const mouseXFromVisibleCenter = mouseXRelativeToArea - visibleCenterX;
-                const mouseYFromVisibleCenter = mouseYRelativeToArea - visibleCenterY;
-                
-                const canvasXFromCenter = mouseXFromVisibleCenter / zoomFactor;
-                const canvasYFromCenter = mouseYFromVisibleCenter / zoomFactor;
-                
-                const canvasCenterX = canvasWidth / 2;
-                const canvasCenterY = canvasHeight / 2;
-                
+                const scaleX = areaRect.width / (displayableArea.offsetWidth || areaRect.width || 1);
+                const scaleY = areaRect.height / (displayableArea.offsetHeight || areaRect.height || 1);
                 return {
-                    x: canvasCenterX + canvasXFromCenter,
-                    y: canvasCenterY + canvasYFromCenter
+                    x: (clientX - areaRect.left) / (scaleX || 1),
+                    y: (clientY - areaRect.top) / (scaleY || 1)
                 };
             };
             
@@ -1196,34 +1179,17 @@
             
             // Helper to convert viewport coordinates to canvas coordinates
             const getCanvasCoords = (clientX, clientY) => {
+                if (Editor.Utils && Editor.Utils.getCanvasCoordinates) {
+                    return Editor.Utils.getCanvasCoordinates(clientX, clientY);
+                }
                 const displayableArea = document.getElementById('displayable-area');
                 if (!displayableArea) return { x: clientX, y: clientY };
-                
-                const settings = this.getCurrentViewSettings ? this.getCurrentViewSettings() : null;
-                const zoom = settings ? (settings.zoom || 100) : 100;
-                const zoomFactor = zoom / 100;
-                const canvasWidth = settings ? (settings.canvas_width || 1920) : 1920;
-                const canvasHeight = settings ? (settings.canvas_height || 1080) : 1080;
-                
                 const areaRect = displayableArea.getBoundingClientRect();
-                const mouseXRelativeToArea = clientX - areaRect.left;
-                const mouseYRelativeToArea = clientY - areaRect.top;
-                
-                const visibleCenterX = areaRect.width / 2;
-                const visibleCenterY = areaRect.height / 2;
-                
-                const mouseXFromVisibleCenter = mouseXRelativeToArea - visibleCenterX;
-                const mouseYFromVisibleCenter = mouseYRelativeToArea - visibleCenterY;
-                
-                const canvasXFromCenter = mouseXFromVisibleCenter / zoomFactor;
-                const canvasYFromCenter = mouseYFromVisibleCenter / zoomFactor;
-                
-                const canvasCenterX = canvasWidth / 2;
-                const canvasCenterY = canvasHeight / 2;
-                
+                const scaleX = areaRect.width / (displayableArea.offsetWidth || areaRect.width || 1);
+                const scaleY = areaRect.height / (displayableArea.offsetHeight || areaRect.height || 1);
                 return {
-                    x: canvasCenterX + canvasXFromCenter,
-                    y: canvasCenterY + canvasYFromCenter
+                    x: (clientX - areaRect.left) / (scaleX || 1),
+                    y: (clientY - areaRect.top) / (scaleY || 1)
                 };
             };
             

@@ -29,6 +29,12 @@ QuestionTypes.Checkbox.ParticipantView = (function() {
         const checkboxesDiv = document.createElement('div');
         checkboxesDiv.style.cssText = 'display: flex; flex-direction: column; gap: 0.5rem;';
         const submittedAnswersArray = submittedAnswer && Array.isArray(submittedAnswer.answer) ? submittedAnswer.answer : [];
+        if (!options_list.length) {
+            const waiting = document.createElement('div');
+            waiting.textContent = 'Waiting for answers...';
+            waiting.style.cssText = 'color: #666; font-style: italic;';
+            checkboxesDiv.appendChild(waiting);
+        }
         options_list.forEach(option => {
             const label = document.createElement('label');
             label.style.cssText = 'display: flex; align-items: center; gap: 0.5rem; cursor: pointer; padding: 0.25rem;';

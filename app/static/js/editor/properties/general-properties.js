@@ -456,11 +456,13 @@
             // Contenteditable div for rich text editing - declare early so it can be referenced
             const editor = document.createElement('div');
             editor.contentEditable = true;
+            editor.className = 'richtext-editor';
+            editor.dataset.elementId = selectedElement.id;
             editor.innerHTML = selectedElement.content || '<p>Enter your text here</p>';
             const backgroundColor = selectedElement.background_color || 'transparent';
             
-            // Simple editor styling - no complex property management
-            editor.style.cssText = 'border: 1px solid #ddd; border-top: none; border-radius: 0 0 4px 4px; min-height: 200px; max-height: 300px; padding: 15px; background: ' + backgroundColor + '; font-family: inherit; overflow-y: auto; display: flex; flex-direction: column;';
+            // Keep the editor at a readable size. Font size stays in the HTML for the canvas object.
+            editor.style.cssText = 'border: 1px solid #ddd; border-top: none; border-radius: 0 0 4px 4px; min-height: 220px; max-height: 360px; padding: 15px; background: ' + backgroundColor + '; font-family: inherit; font-size: 16px; line-height: 1.45; overflow-y: auto; display: flex; flex-direction: column;';
             
             // Initialize vertical alignment from element properties
             const vAlign = selectedElement.text_align_vertical || 'top';
@@ -488,60 +490,165 @@
             // Simple save function - just save the HTML content (declared early so it can be referenced)
             let bgColorInput = null; // Will be set later
             let currentBackgroundColor = selectedElement.background_color || null; // Track current background color
-            const saveRichTextContent = () => {
+            let richTextSaveTimer = null;
+            const syncRichTextLive = () => {
                 selectedElement.content = editor.innerHTML;
-                // Save background color from the tracked value
-                // currentBackgroundColor is updated when user selects a color via the picker
-                // If it's null, use the editor's current background color (which may have been set initially)
                 if (currentBackgroundColor !== null) {
                     selectedElement.background_color = currentBackgroundColor;
-                } else if (editor.style.backgroundColor && editor.style.backgroundColor !== 'transparent' && editor.style.backgroundColor !== 'rgba(0, 0, 0, 0)') {
-                    // Fallback to editor style if no explicit selection was made in this session
-                    selectedElement.background_color = editor.style.backgroundColor;
                 }
-                // If currentBackgroundColor is null and editor has no background, preserve existing background_color
-                // Save vertical alignment if changed
-                if (editor.style.justifyContent) {
-                    if (editor.style.justifyContent === 'center') {
-                        selectedElement.text_align_vertical = 'middle';
-                    } else if (editor.style.justifyContent === 'flex-end') {
-                        selectedElement.text_align_vertical = 'bottom';
-                    } else {
-                        selectedElement.text_align_vertical = 'top';
-                    }
+                if (editor.style.justifyContent === 'center') {
+                    selectedElement.text_align_vertical = 'middle';
+                } else if (editor.style.justifyContent === 'flex-end') {
+                    selectedElement.text_align_vertical = 'bottom';
+                } else if (editor.style.justifyContent) {
+                    selectedElement.text_align_vertical = 'top';
                 }
-                // Save horizontal alignment if changed
-                if (editor.style.alignItems) {
-                    if (editor.style.alignItems === 'center') {
-                        selectedElement.text_align_horizontal = 'center';
-                    } else if (editor.style.alignItems === 'flex-end') {
-                        selectedElement.text_align_horizontal = 'right';
-                    } else {
-                        selectedElement.text_align_horizontal = 'left';
-                    }
+                if (editor.style.alignItems === 'center') {
+                    selectedElement.text_align_horizontal = 'center';
+                } else if (editor.style.alignItems === 'flex-end') {
+                    selectedElement.text_align_horizontal = 'right';
+                } else if (editor.style.alignItems) {
+                    selectedElement.text_align_horizontal = 'left';
                 }
-                // Update quiz structure
                 if (self.updateElementPropertiesInQuiz) {
                     self.updateElementPropertiesInQuiz(selectedElement);
                 }
-                // Update canvas
-                if (self.renderCanvas) {
-                    self.renderCanvas();
+                if (self.updateElementDisplay) {
+                    self.updateElementDisplay(selectedElement);
                 }
-                // Autosave
-                self.autosaveQuiz();
+                if (richTextSaveTimer) {
+                    clearTimeout(richTextSaveTimer);
+                }
+                richTextSaveTimer = setTimeout(() => {
+                    if (self.autosaveQuiz) {
+                        self.autosaveQuiz();
+                    }
+                }, 400);
             };
             
-            // Simple format function - just use execCommand like deltabooks
-            // No automatic saving - only Apply button saves
             const formatText = (command, value = null) => {
                 editor.focus();
                 document.execCommand(command, false, value);
-                // Update toolbar to reflect formatting changes (will be defined later)
                 if (typeof updateToolbarFromContent === 'function') {
                     setTimeout(updateToolbarFromContent, 0);
                 }
-                // Don't save - wait for Apply button
+                syncRichTextLive();
+            };
+
+            let savedEditorRange = null;
+            const rangeIsInEditor = (range) => {
+                if (!range) return false;
+                const node = range.commonAncestorContainer;
+                return node === editor || editor.contains(node);
+            };
+            const saveEditorSelection = () => {
+                const selection = window.getSelection();
+                if (!selection.rangeCount) return;
+                const range = selection.getRangeAt(0);
+                if (rangeIsInEditor(range)) {
+                    savedEditorRange = range.cloneRange();
+                }
+            };
+            const restoreEditorSelection = () => {
+                if (!savedEditorRange) return false;
+                try {
+                    const selection = window.getSelection();
+                    selection.removeAllRanges();
+                    selection.addRange(savedEditorRange);
+                    return true;
+                } catch (e) {
+                    savedEditorRange = null;
+                    return false;
+                }
+            };
+            const getEditorRange = () => {
+                const selection = window.getSelection();
+                if (selection.rangeCount > 0) {
+                    const range = selection.getRangeAt(0);
+                    if (rangeIsInEditor(range)) return range;
+                }
+                if (savedEditorRange && rangeIsInEditor(savedEditorRange)) {
+                    restoreEditorSelection();
+                    return savedEditorRange;
+                }
+                return null;
+            };
+            const placeCaretInside = (node) => {
+                const selection = window.getSelection();
+                const range = document.createRange();
+                range.selectNodeContents(node);
+                range.collapse(false);
+                selection.removeAllRanges();
+                selection.addRange(range);
+            };
+            const editorIsEmpty = () => ((editor.textContent || '').replace(/\u00a0/g, ' ').trim().length === 0);
+            const defaultStyleKey = (styleProp) => 'default' + styleProp.charAt(0).toUpperCase() + styleProp.slice(1);
+            const applyDefaultStylesToNode = (node) => {
+                if (editor.dataset.defaultColor) node.style.color = editor.dataset.defaultColor;
+                if (editor.dataset.defaultFontSize) node.style.fontSize = editor.dataset.defaultFontSize;
+                if (editor.dataset.defaultFontFamily) node.style.fontFamily = editor.dataset.defaultFontFamily;
+            };
+            const seedEmptyEditorDefaults = () => {
+                editor.innerHTML = '';
+                const span = document.createElement('span');
+                applyDefaultStylesToNode(span);
+                span.appendChild(document.createElement('br'));
+                editor.appendChild(span);
+                placeCaretInside(span);
+            };
+            const applyStyleToAllContent = (styleProp, value) => {
+                editor.dataset[defaultStyleKey(styleProp)] = value;
+                editor.style[styleProp] = value;
+                editor.querySelectorAll('*').forEach((node) => {
+                    node.style[styleProp] = value;
+                });
+                if (editorIsEmpty()) {
+                    seedEmptyEditorDefaults();
+                    return;
+                }
+                const wrapper = document.createElement('span');
+                wrapper.style[styleProp] = value;
+                applyDefaultStylesToNode(wrapper);
+                while (editor.firstChild) {
+                    wrapper.appendChild(editor.firstChild);
+                }
+                editor.appendChild(wrapper);
+                placeCaretInside(wrapper);
+            };
+            const wrapRangeWithStyle = (range, styleProp, value) => {
+                const span = document.createElement('span');
+                span.style[styleProp] = value;
+                try {
+                    range.surroundContents(span);
+                } catch (e) {
+                    const contents = range.extractContents();
+                    span.appendChild(contents);
+                    range.insertNode(span);
+                }
+                span.querySelectorAll('*').forEach((node) => {
+                    node.style[styleProp] = value;
+                });
+                const selection = window.getSelection();
+                const after = document.createRange();
+                after.setStartAfter(span);
+                after.collapse(true);
+                selection.removeAllRanges();
+                selection.addRange(after);
+            };
+            const applyRichTextStyle = (styleProp, value) => {
+                editor.focus();
+                restoreEditorSelection();
+                const range = getEditorRange();
+                if (range && !range.collapsed && rangeIsInEditor(range)) {
+                    wrapRangeWithStyle(range, styleProp, value);
+                } else {
+                    applyStyleToAllContent(styleProp, value);
+                }
+                savedEditorRange = null;
+                if (typeof updateToolbarFromContent === 'function') {
+                    setTimeout(updateToolbarFromContent, 0);
+                }
+                syncRichTextLive();
             };
             
             // Toolbar container with two rows
@@ -615,80 +722,17 @@
             colorInput.title = 'Text Color';
             colorInput.style.cssText = 'width: 28px; height: 24px; border: 1px solid #dee2e6; border-radius: 3px; cursor: pointer; padding: 0; background: ' + (parsedTextColor.opacity < 1 && Editor.ColorPicker ? Editor.ColorPicker.hexToRgba(parsedTextColor.hex, parsedTextColor.opacity) : parsedTextColor.hex) + '; position: relative;';
             
-            // Store selection before clicking color input
-            let savedSelection = null;
             colorInput.onmousedown = (e) => {
                 e.stopPropagation();
                 e.preventDefault();
-                // Save current selection before focus is lost
-                const selection = window.getSelection();
-                if (selection.rangeCount > 0) {
-                    const range = selection.getRangeAt(0);
-                    const container = range.commonAncestorContainer;
-                    const containerNode = container.nodeType === 3 ? container.parentNode : container;
-                    if (editor.contains(containerNode) || containerNode === editor) {
-                        savedSelection = range.cloneRange();
-                    }
-                }
+                saveEditorSelection();
                 
-                // Open color picker modal
-                const currentColor = editor.style.color || '#000000';
+                const currentColor = editor.dataset.defaultColor || editor.style.color || '#000000';
                 if (Editor.ColorPicker && Editor.ColorPicker.open) {
                     Editor.ColorPicker.open(currentColor, (rgbaColor) => {
-                    editor.focus();
-                    
-                    // Restore selection if we had one
-                    const selection = window.getSelection();
-                    if (savedSelection) {
-                        try {
-                            selection.removeAllRanges();
-                            selection.addRange(savedSelection);
-                        } catch (e) {
-                            if (selection.rangeCount === 0) {
-                                const range = document.createRange();
-                                range.selectNodeContents(editor);
-                                range.collapse(false);
-                                selection.removeAllRanges();
-                                selection.addRange(range);
-                            }
-                        }
-                    } else {
-                        if (selection.rangeCount === 0) {
-                            const range = document.createRange();
-                            range.selectNodeContents(editor);
-                            range.collapse(false);
-                            selection.removeAllRanges();
-                            selection.addRange(range);
-                        }
-                    }
-                    
-                    // Apply color to selection
-                    if (selection.rangeCount > 0) {
-                        const range = selection.getRangeAt(0);
-                        if (!range.collapsed) {
-                            const span = document.createElement('span');
-                            span.style.color = rgbaColor;
-                            try {
-                                range.surroundContents(span);
-                            } catch (e) {
-                                const contents = range.extractContents();
-                                span.appendChild(contents);
-                                range.insertNode(span);
-                            }
-                        } else {
-                            editor.style.color = rgbaColor;
-                        }
-                    } else {
-                        editor.style.color = rgbaColor;
-                    }
-                    
-                    // Update button appearance
+                    applyRichTextStyle('color', rgbaColor);
                     const newParsed = Editor.ColorPicker ? Editor.ColorPicker.parseColor(rgbaColor) : { hex: rgbaColor, opacity: 1 };
                     colorInput.style.background = newParsed.opacity < 1 && Editor.ColorPicker ? Editor.ColorPicker.hexToRgba(newParsed.hex, newParsed.opacity) : newParsed.hex;
-                    
-                    // Update toolbar to reflect changes
-                    setTimeout(updateToolbarFromContent, 0);
-                    savedSelection = null;
                     }, () => self.getCurrentQuiz());
                 }
             };
@@ -713,6 +757,7 @@
                         // Update button appearance
                         const newParsed = Editor.ColorPicker ? Editor.ColorPicker.parseColor(rgbaColor) : { hex: rgbaColor, opacity: 1 };
                         bgColorInput.style.background = newParsed.opacity < 1 && Editor.ColorPicker ? Editor.ColorPicker.hexToRgba(newParsed.hex, newParsed.opacity) : newParsed.hex;
+                        syncRichTextLive();
                     }, () => self.getCurrentQuiz());
                 }
             };
@@ -754,7 +799,7 @@
                 formatText('justifyLeft');
                 editor.style.alignItems = 'flex-start';
                 selectedElement.text_align_horizontal = 'left';
-                // Don't save - wait for Apply button
+                syncRichTextLive();
                 alignDropdown.style.display = 'none';
             };
             alignDropdown.appendChild(alignLeftOption);
@@ -770,7 +815,7 @@
                 formatText('justifyCenter');
                 editor.style.alignItems = 'center';
                 selectedElement.text_align_horizontal = 'center';
-                // Don't save - wait for Apply button
+                syncRichTextLive();
                 alignDropdown.style.display = 'none';
             };
             alignDropdown.appendChild(alignCenterOption);
@@ -786,7 +831,7 @@
                 formatText('justifyRight');
                 editor.style.alignItems = 'flex-end';
                 selectedElement.text_align_horizontal = 'right';
-                // Don't save - wait for Apply button
+                syncRichTextLive();
                 alignDropdown.style.display = 'none';
             };
             alignDropdown.appendChild(alignRightOption);
@@ -807,7 +852,7 @@
                 e.stopPropagation();
                 editor.style.justifyContent = 'flex-start';
                 selectedElement.text_align_vertical = 'top';
-                // Don't save - wait for Apply button
+                syncRichTextLive();
                 alignDropdown.style.display = 'none';
             };
             alignDropdown.appendChild(alignTopOption);
@@ -822,7 +867,7 @@
                 e.stopPropagation();
                 editor.style.justifyContent = 'center';
                 selectedElement.text_align_vertical = 'middle';
-                // Don't save - wait for Apply button
+                syncRichTextLive();
                 alignDropdown.style.display = 'none';
             };
             alignDropdown.appendChild(alignMiddleOption);
@@ -837,7 +882,7 @@
                 e.stopPropagation();
                 editor.style.justifyContent = 'flex-end';
                 selectedElement.text_align_vertical = 'bottom';
-                // Don't save - wait for Apply button
+                syncRichTextLive();
                 alignDropdown.style.display = 'none';
             };
             alignDropdown.appendChild(alignBottomOption);
@@ -894,62 +939,14 @@
             
             fontSizeSelect.addEventListener('mousedown', () => {
                 fontSizeSelect.dataset.interacting = 'true';
+                saveEditorSelection();
             });
             fontSizeSelect.addEventListener('blur', () => {
                 fontSizeSelect.dataset.interacting = 'false';
             });
             fontSizeSelect.onchange = () => {
-                fontSizeSelect.dataset.interacting = 'true'; // Mark as interacting to prevent re-render
-                editor.focus();
-                const size = fontSizeSelect.value + 'px';
-                const selection = window.getSelection();
-                
-                if (selection.rangeCount > 0) {
-                    const range = selection.getRangeAt(0);
-                    if (!range.collapsed) {
-                        // Apply to selected text - wrap in span with fontSize
-                        const span = document.createElement('span');
-                        span.style.fontSize = size;
-                        try {
-                            range.surroundContents(span);
-                        } catch (e) {
-                            // If surroundContents fails, extract and wrap
-                            const contents = range.extractContents();
-                            span.appendChild(contents);
-                            range.insertNode(span);
-                        }
-                        // Move selection to after the span
-                        range.setStartAfter(span);
-                        range.collapse(true);
-                        selection.removeAllRanges();
-                        selection.addRange(range);
-                    } else {
-                        // No selection - wrap entire content in span with fontSize
-                        const allContent = editor.innerHTML;
-                        editor.innerHTML = `<span style="font-size: ${size};">${allContent}</span>`;
-                        // Move cursor to end
-                        const range = document.createRange();
-                        range.selectNodeContents(editor);
-                        range.collapse(false);
-                        selection.removeAllRanges();
-                        selection.addRange(range);
-                    }
-                } else {
-                    // No selection - wrap entire content in span with fontSize
-                    const allContent = editor.innerHTML;
-                    editor.innerHTML = `<span style="font-size: ${size};">${allContent}</span>`;
-                    // Move cursor to end
-                    const range = document.createRange();
-                    const selection = window.getSelection();
-                    range.selectNodeContents(editor);
-                    range.collapse(false);
-                    selection.removeAllRanges();
-                    selection.addRange(range);
-                }
-                
-                // Update toolbar to reflect changes
-                setTimeout(updateToolbarFromContent, 0);
-                // Don't save - wait for Apply button
+                fontSizeSelect.dataset.interacting = 'true';
+                applyRichTextStyle('fontSize', fontSizeSelect.value + 'px');
                 fontSizeSelect.dataset.interacting = 'false';
             };
             
@@ -997,62 +994,14 @@
             
             fontFamilySelect.addEventListener('mousedown', () => {
                 fontFamilySelect.dataset.interacting = 'true';
+                saveEditorSelection();
             });
             fontFamilySelect.addEventListener('blur', () => {
                 fontFamilySelect.dataset.interacting = 'false';
             });
             fontFamilySelect.onchange = () => {
-                fontFamilySelect.dataset.interacting = 'true'; // Mark as interacting to prevent re-render
-                editor.focus();
-                const fontFamily = fontFamilySelect.value;
-                const selection = window.getSelection();
-                
-                if (selection.rangeCount > 0) {
-                    const range = selection.getRangeAt(0);
-                    if (!range.collapsed) {
-                        // Apply to selected text - wrap in span with fontFamily
-                        const span = document.createElement('span');
-                        span.style.fontFamily = fontFamily;
-                        try {
-                            range.surroundContents(span);
-                        } catch (e) {
-                            // If surroundContents fails, extract and wrap
-                            const contents = range.extractContents();
-                            span.appendChild(contents);
-                            range.insertNode(span);
-                        }
-                        // Move selection to after the span
-                        range.setStartAfter(span);
-                        range.collapse(true);
-                        selection.removeAllRanges();
-                        selection.addRange(range);
-                    } else {
-                        // No selection - wrap entire content in span with font
-                        const allContent = editor.innerHTML;
-                        editor.innerHTML = `<span style="font-family: ${fontFamily};">${allContent}</span>`;
-                        // Move cursor to end
-                        const range = document.createRange();
-                        range.selectNodeContents(editor);
-                        range.collapse(false);
-                        selection.removeAllRanges();
-                        selection.addRange(range);
-                    }
-                } else {
-                    // No selection - wrap entire content in span with font
-                    const allContent = editor.innerHTML;
-                    editor.innerHTML = `<span style="font-family: ${fontFamily};">${allContent}</span>`;
-                    // Move cursor to end
-                    const range = document.createRange();
-                    const selection = window.getSelection();
-                    range.selectNodeContents(editor);
-                    range.collapse(false);
-                    selection.removeAllRanges();
-                    selection.addRange(range);
-                }
-                
-                // Update toolbar to reflect changes
-                setTimeout(updateToolbarFromContent, 0);
-                // Don't save - wait for Apply button
+                fontFamilySelect.dataset.interacting = 'true';
+                applyRichTextStyle('fontFamily', fontFamilySelect.value);
                 fontFamilySelect.dataset.interacting = 'false';
             };
             
@@ -1077,20 +1026,8 @@
                     if (fontSizes && fontSizes.includes(size) && fontSizeSelect) {
                         fontSizeSelect.value = size.toString();
                     }
-                } else {
-                    // Try to get from the editor's first child element
-                    try {
-                        const firstChild = editor.firstElementChild || editor;
-                        if (firstChild) {
-                            const computedSize = window.getComputedStyle(firstChild).fontSize;
-                            const size = parseInt(computedSize);
-                            if (fontSizes && fontSizes.includes(size) && fontSizeSelect) {
-                                fontSizeSelect.value = size.toString();
-                            }
-                        }
-                    } catch (e) {
-                        // Ignore errors
-                    }
+                } else if (fontSizeSelect) {
+                    fontSizeSelect.value = '16';
                 }
                 
                 // Extract font family from HTML
@@ -1214,9 +1151,11 @@
             
             // Update toolbar when selection changes
             editor.addEventListener('mouseup', () => {
+                saveEditorSelection();
                 setTimeout(updateToolbarFromContent, 0);
             });
             editor.addEventListener('keyup', () => {
+                saveEditorSelection();
                 setTimeout(updateToolbarFromContent, 0);
             });
             
@@ -1230,11 +1169,31 @@
                 editor.dataset.interacting = 'true';
             });
             editor.addEventListener('blur', () => {
+                syncRichTextLive();
                 editor.dataset.interacting = 'false';
-                // Don't save on blur - wait for Apply button
+            });
+            editor.addEventListener('input', () => {
+                editor.dataset.interacting = 'true';
+                const hasDefaults = editor.dataset.defaultColor || editor.dataset.defaultFontSize || editor.dataset.defaultFontFamily;
+                if (hasDefaults && editorIsEmpty()) {
+                    seedEmptyEditorDefaults();
+                } else if (hasDefaults && !editor.querySelector('[style]')) {
+                    const wrapper = document.createElement('span');
+                    applyDefaultStylesToNode(wrapper);
+                    while (editor.firstChild) {
+                        wrapper.appendChild(editor.firstChild);
+                    }
+                    editor.appendChild(wrapper);
+                    placeCaretInside(wrapper);
+                }
+                saveEditorSelection();
+                syncRichTextLive();
             });
             
-            // No automatic saving - only Apply button saves
+            toolbarContainer.addEventListener('mousedown', (e) => {
+                if (e.target.closest('select')) return;
+                e.preventDefault();
+            });
             
             // Keyboard shortcuts
             editor.addEventListener('keydown', (e) => {
@@ -1253,19 +1212,6 @@
             });
             
             contentGroup.appendChild(editor);
-            
-            // Apply button - only way to save richtext changes
-            const applyButton = document.createElement('button');
-            applyButton.textContent = 'Apply';
-            applyButton.type = 'button';
-            applyButton.style.cssText = 'margin-top: 0.5rem; padding: 0.5rem 1rem; background: #2196F3; color: white; border: none; border-radius: 4px; cursor: pointer; font-size: 14px; font-weight: 500; width: 100%;';
-            applyButton.onclick = (e) => {
-                e.preventDefault();
-                e.stopPropagation();
-                // Save all richtext properties
-                saveRichTextContent();
-            };
-            contentGroup.appendChild(applyButton);
             
             container.appendChild(contentGroup);
         }
@@ -1310,6 +1256,10 @@
                 const currentQuiz = self.getCurrentQuiz();
                 const currentPageIndex = self.getCurrentPageIndex();
                 let currentPage = currentQuiz.pages[currentPageIndex];
+                if (!currentPage || !Editor.QuizStructure || !Editor.QuizStructure.elementBelongsToPage ||
+                    !Editor.QuizStructure.elementBelongsToPage(currentPage, selectedElement)) {
+                    return;
+                }
                 
                 if (!selectedElement.is_question) {
                     // Remove child element configs from parent element's view configs (not separate entries)
@@ -1431,7 +1381,9 @@
                 titleLabel.textContent = 'Question Title';
                 const titleInput = document.createElement('input');
                 titleInput.type = 'text';
-                titleInput.value = selectedElement.question_title || '';
+                titleInput.dataset.elementId = selectedElement.id;
+                titleInput.dataset.questionTitle = 'true';
+                titleInput.value = selectedElement.question_title || (selectedElement.question_config && selectedElement.question_config.question_title) || '';
                 titleInput.style.width = '100%';
                 titleInput.style.padding = '0.5rem';
                 titleInput.style.border = '1px solid #ddd';
@@ -1441,11 +1393,19 @@
                 // Function to save question title to quiz structure
                 const saveQuestionTitle = () => {
                     selectedElement.question_title = titleInput.value;
+                    if (!selectedElement.question_config) {
+                        selectedElement.question_config = {};
+                    }
+                    selectedElement.question_config.question_title = titleInput.value;
                     
                     // Save to quiz structure using setPageElement
                     const currentQuiz = self.getCurrentQuiz();
                     const currentPageIndex = self.getCurrentPageIndex();
                     let currentPage = currentQuiz.pages[currentPageIndex];
+                    if (!currentPage || !Editor.QuizStructure.elementBelongsToPage ||
+                        !Editor.QuizStructure.elementBelongsToPage(currentPage, selectedElement)) {
+                        return;
+                    }
                     
                     if (currentPage && Editor.QuizStructure && Editor.QuizStructure.setPageElement) {
                         currentPage = Editor.QuizStructure.setPageElement(currentPage, selectedElement);
@@ -1459,8 +1419,7 @@
                 const debouncedRenderCanvas = self.debounce(() => {
                     self.renderCanvas(); // Re-render canvas to show updated title
                 }, 300);
-                const debouncedSaveAndAutosave = self.debounce(() => {
-                    saveQuestionTitle();
+                const debouncedAutosave = self.debounce(() => {
                     self.autosaveQuiz();
                 }, 500);
                 
@@ -1488,11 +1447,11 @@
                     self.autosaveQuiz();
                 });
                 
-                // Update value on input, but don't trigger full re-render
+                // Save immediately so clicking away cannot drop the first edit
                 titleInput.addEventListener('input', () => {
-                    selectedElement.question_title = titleInput.value;
+                    saveQuestionTitle();
                     debouncedRenderCanvas();
-                    debouncedSaveAndAutosave();
+                    debouncedAutosave();
                 });
                 
                 titleGroup.appendChild(titleLabel);
@@ -1551,15 +1510,17 @@
                     
                     // Set default options for radio/checkbox
                     if (newType === 'radio' || newType === 'checkbox') {
-                        if (!selectedElement.options) {
+                        if (!selectedElement.options || !selectedElement.options.length) {
                             selectedElement.options = ['Option 1', 'Option 2', 'Option 3'];
                         }
                         // Also store in question_config
                         selectedElement.question_config.options = selectedElement.options;
+                        delete selectedElement.question_config.anonymous_answers;
                     } else {
                         delete selectedElement.options;
                         if (selectedElement.question_config) {
                             delete selectedElement.question_config.options;
+                            delete selectedElement.question_config.options_from_question_id;
                         }
                     }
                     
@@ -1579,6 +1540,112 @@
                 answerTypeGroup.appendChild(answerTypeLabel);
                 answerTypeGroup.appendChild(answerTypeSelect);
                 container.appendChild(answerTypeGroup);
+
+                const selectedType = (selectedElement.question_config && selectedElement.question_config.question_type) || selectedElement.answer_type || 'text';
+
+                if (selectedType === 'text') {
+                    const anonymousGroup = document.createElement('div');
+                    anonymousGroup.className = 'property-group';
+                    const anonymousLabel = document.createElement('label');
+                    anonymousLabel.style.cssText = 'display: flex; align-items: center; gap: 0.4rem; cursor: pointer;';
+                    const anonymousCheckbox = document.createElement('input');
+                    anonymousCheckbox.type = 'checkbox';
+                    anonymousCheckbox.checked = !!(selectedElement.question_config && selectedElement.question_config.anonymous_answers);
+                    anonymousCheckbox.onchange = () => {
+                        if (!selectedElement.question_config) {
+                            selectedElement.question_config = {};
+                        }
+                        selectedElement.question_config.anonymous_answers = anonymousCheckbox.checked;
+                        if (self.updateElementPropertiesInQuiz) {
+                            self.updateElementPropertiesInQuiz(selectedElement);
+                        }
+                        self.autosaveQuiz();
+                    };
+                    anonymousLabel.appendChild(anonymousCheckbox);
+                    anonymousLabel.appendChild(document.createTextNode('Show answers anonymously on display'));
+                    anonymousGroup.appendChild(anonymousLabel);
+                    container.appendChild(anonymousGroup);
+                }
+
+                if (selectedType === 'image_click' || selectedType === 'image') {
+                    const mainImageGroup = document.createElement('div');
+                    mainImageGroup.className = 'property-group';
+                    const mainImageLabel = document.createElement('label');
+                    mainImageLabel.style.cssText = 'display: flex; align-items: center; gap: 0.4rem; cursor: pointer;';
+                    const mainImageCheckbox = document.createElement('input');
+                    mainImageCheckbox.type = 'checkbox';
+                    mainImageCheckbox.checked = !!(selectedElement.question_config && selectedElement.question_config.show_on_main_image);
+                    mainImageCheckbox.onchange = () => {
+                        if (!selectedElement.question_config) {
+                            selectedElement.question_config = {};
+                        }
+                        selectedElement.question_config.show_on_main_image = mainImageCheckbox.checked;
+                        if (self.updateElementPropertiesInQuiz) {
+                            self.updateElementPropertiesInQuiz(selectedElement);
+                        }
+                        self.autosaveQuiz();
+                    };
+                    mainImageLabel.appendChild(mainImageCheckbox);
+                    mainImageLabel.appendChild(document.createTextNode('Show on main image'));
+                    mainImageGroup.appendChild(mainImageLabel);
+                    container.appendChild(mainImageGroup);
+                }
+
+                if (selectedType === 'radio' || selectedType === 'checkbox') {
+                    const sourceGroup = document.createElement('div');
+                    sourceGroup.className = 'property-group';
+                    const sourceLabel = document.createElement('label');
+                    sourceLabel.textContent = 'Use answers from';
+                    const sourceSelect = document.createElement('select');
+                    sourceSelect.style.cssText = 'width: 100%; padding: 0.5rem; border: 1px solid #ddd; border-radius: 4px;';
+
+                    const noneOption = document.createElement('option');
+                    noneOption.value = '';
+                    noneOption.textContent = 'Typed options';
+                    sourceSelect.appendChild(noneOption);
+
+                    const currentQuiz = self.getCurrentQuiz();
+                    const currentSource = (selectedElement.question_config && selectedElement.question_config.options_from_question_id) || '';
+                    (currentQuiz && currentQuiz.pages ? currentQuiz.pages : []).forEach((page, pageIndex) => {
+                        Object.keys(page.elements || {}).forEach((elementId) => {
+                            const element = page.elements[elementId];
+                            if (!element || !element.is_question || elementId === selectedElement.id) {
+                                return;
+                            }
+                            const questionType = (element.question_config && element.question_config.question_type) || 'text';
+                            if (questionType !== 'text') {
+                                return;
+                            }
+                            const option = document.createElement('option');
+                            option.value = elementId;
+                            const title = (element.question_config && element.question_config.question_title) || element.element_name || 'Text question';
+                            option.textContent = (page.name || ('Page ' + (pageIndex + 1))) + ': ' + title;
+                            if (currentSource === elementId) {
+                                option.selected = true;
+                            }
+                            sourceSelect.appendChild(option);
+                        });
+                    });
+
+                    sourceSelect.onchange = () => {
+                        if (!selectedElement.question_config) {
+                            selectedElement.question_config = {};
+                        }
+                        if (sourceSelect.value) {
+                            selectedElement.question_config.options_from_question_id = sourceSelect.value;
+                        } else {
+                            delete selectedElement.question_config.options_from_question_id;
+                        }
+                        if (self.updateElementPropertiesInQuiz) {
+                            self.updateElementPropertiesInQuiz(selectedElement);
+                        }
+                        self.render();
+                        self.autosaveQuiz();
+                    };
+                    sourceGroup.appendChild(sourceLabel);
+                    sourceGroup.appendChild(sourceSelect);
+                    container.appendChild(sourceGroup);
+                }
                 
                 // Correct Answer input - only shown if element is a question
                 const correctAnswerGroup = document.createElement('div');
@@ -1608,45 +1675,82 @@
                     
                     // Function to save correct answer
                     const saveCorrectAnswer = (value) => {
-                        if (!selectedElement.question_config) {
-                            selectedElement.question_config = {};
+                        const currentSelected = (self.getSelectedElement && self.getSelectedElement()) || selectedElement;
+                        const targetElement = (currentSelected && currentSelected.id === selectedElement.id)
+                            ? currentSelected
+                            : selectedElement;
+                        if (!targetElement.question_config) {
+                            targetElement.question_config = {};
                         }
                         // Preserve question_type when saving correct answer
-                        if (!selectedElement.question_config.question_type) {
-                            selectedElement.question_config.question_type = selectedElement.answer_type || 'text';
+                        if (!targetElement.question_config.question_type) {
+                            targetElement.question_config.question_type = targetElement.answer_type || 'text';
                         }
                         // Normalize multiple_choice to radio
-                        if (selectedElement.question_config.question_type === 'multiple_choice') {
-                            selectedElement.question_config.question_type = 'radio';
+                        if (targetElement.question_config.question_type === 'multiple_choice') {
+                            targetElement.question_config.question_type = 'radio';
                         }
-                        selectedElement.question_config.question_correct_answer = value;
-                        selectedElement.question_correct_answer = value; // Backwards compatibility
+                        targetElement.question_config.question_correct_answer = value;
+                        targetElement.question_correct_answer = value; // Backwards compatibility
+                        if (selectedElement && selectedElement !== targetElement) {
+                            if (!selectedElement.question_config) {
+                                selectedElement.question_config = {};
+                            }
+                            selectedElement.question_config.question_correct_answer = value;
+                            selectedElement.question_correct_answer = value;
+                        }
                         
                         // Save to quiz structure
                         const currentQuiz = self.getCurrentQuiz();
                         const currentPageIndex = self.getCurrentPageIndex();
                         let currentPage = currentQuiz.pages[currentPageIndex];
+                        if (!currentPage || !currentPage.elements || !currentPage.elements[targetElement.id]) {
+                            return;
+                        }
+                        if (Editor.QuizStructure.elementBelongsToPage &&
+                            !Editor.QuizStructure.elementBelongsToPage(currentPage, targetElement)) {
+                            return;
+                        }
                         
                         if (currentPage && Editor.QuizStructure && Editor.QuizStructure.setPageElement) {
-                            currentPage = Editor.QuizStructure.setPageElement(currentPage, selectedElement);
+                            currentPage = Editor.QuizStructure.setPageElement(currentPage, targetElement);
                             if (currentQuiz && currentQuiz.pages && currentQuiz.pages[currentPageIndex] !== currentPage) {
                                 currentQuiz.pages[currentPageIndex] = currentPage;
                             }
+                        } else if (currentPage.elements[targetElement.id].question_config) {
+                            currentPage.elements[targetElement.id].question_config.question_correct_answer = value;
                         }
+                    };
+
+                    const readQuestionOptions = () => {
+                        const topOptions = selectedElement.options;
+                        const configOptions = selectedElement.question_config && selectedElement.question_config.options;
+                        if (Array.isArray(topOptions) && topOptions.length) {
+                            return topOptions;
+                        }
+                        if (Array.isArray(configOptions) && configOptions.length) {
+                            return configOptions;
+                        }
+                        return Array.isArray(topOptions) ? topOptions : (Array.isArray(configOptions) ? configOptions : []);
                     };
                     
                     if (currentType === 'text' || currentType === 'stopwatch') {
                         // Text input for text and stopwatch
                         const textInput = document.createElement('input');
                         textInput.type = 'text';
+                        textInput.dataset.elementId = selectedElement.id;
                         textInput.value = currentCorrectAnswer || '';
                         textInput.style.cssText = 'width: 100%; padding: 0.5rem; border: 1px solid #ddd; border-radius: 4px;';
                         textInput.dataset.interacting = 'false';
                         
-                        const debouncedSave = self.debounce(() => {
-                            saveCorrectAnswer(textInput.value);
+                        const debouncedAutosave = self.debounce(() => {
                             self.autosaveQuiz();
                         }, 500);
+
+                        const persistCorrectAnswer = () => {
+                            saveCorrectAnswer(textInput.value);
+                            debouncedAutosave();
+                        };
                         
                         textInput.addEventListener('focus', () => {
                             textInput.dataset.interacting = 'true';
@@ -1660,7 +1764,7 @@
                             textInput.dataset.interacting = 'false';
                         });
                         textInput.addEventListener('input', () => {
-                            debouncedSave();
+                            persistCorrectAnswer();
                         });
                         
                         inputContainer.appendChild(textInput);
@@ -1668,8 +1772,11 @@
                         // Dropdown for multiple choice (radio)
                         const select = document.createElement('select');
                         select.style.cssText = 'width: 100%; padding: 0.5rem; border: 1px solid #ddd; border-radius: 4px;';
+                        select.dataset.elementId = selectedElement.id;
+                        select.dataset.correctAnswer = 'true';
+                        select.dataset.interacting = 'false';
                         
-                        const options = selectedElement.options || (selectedElement.question_config && selectedElement.question_config.options) || [];
+                        const options = readQuestionOptions();
                         
                         // Add empty option
                         const emptyOption = document.createElement('option');
@@ -1686,16 +1793,29 @@
                             }
                             select.appendChild(optionEl);
                         });
-                        
-                        select.onchange = () => {
+
+                        const persistSelectedCorrectAnswer = () => {
                             saveCorrectAnswer(select.value);
                             self.autosaveQuiz();
                         };
                         
+                        select.addEventListener('mousedown', () => {
+                            select.dataset.interacting = 'true';
+                        });
+                        select.addEventListener('focus', () => {
+                            select.dataset.interacting = 'true';
+                        });
+                        select.addEventListener('blur', () => {
+                            persistSelectedCorrectAnswer();
+                            select.dataset.interacting = 'false';
+                        });
+                        select.addEventListener('change', persistSelectedCorrectAnswer);
+                        select.addEventListener('input', persistSelectedCorrectAnswer);
+                        
                         inputContainer.appendChild(select);
                     } else if (currentType === 'checkbox') {
                         // Checkboxes for multiple selection
-                        const options = selectedElement.options || (selectedElement.question_config && selectedElement.question_config.options) || [];
+                        const options = readQuestionOptions();
                         const selectedAnswers = Array.isArray(currentCorrectAnswer) ? currentCorrectAnswer : 
                                                (currentCorrectAnswer ? [currentCorrectAnswer] : []);
                         
@@ -1708,6 +1828,8 @@
                             checkbox.value = option;
                             checkbox.checked = selectedAnswers.includes(option);
                             checkbox.style.cssText = 'cursor: pointer;';
+                            checkbox.dataset.elementId = selectedElement.id;
+                            checkbox.dataset.correctAnswer = 'true';
                             
                             checkbox.onchange = () => {
                                 let newAnswers = Array.from(inputContainer.querySelectorAll('input[type="checkbox"]:checked'))
@@ -1918,8 +2040,13 @@
                 
                 // Options for radio/checkbox
                 if (currentType === 'radio' || currentType === 'checkbox') {
+                    const sourcedFrom = selectedElement.question_config && selectedElement.question_config.options_from_question_id;
                     const optionsDiv = document.createElement('div');
                     optionsDiv.className = 'property-group';
+                    if (sourcedFrom) {
+                        optionsDiv.innerHTML = '<label>Options</label><div style="color:#666;font-size:0.9rem;">Options are filled from the collected answers during the quiz.</div>';
+                        container.appendChild(optionsDiv);
+                    } else {
                     optionsDiv.innerHTML = '<label>Options (one per line)</label>';
                     const textarea = document.createElement('textarea');
                     textarea.value = (selectedElement.options || []).join('\n');
@@ -1952,6 +2079,7 @@
                     };
                     optionsDiv.appendChild(textarea);
                     container.appendChild(optionsDiv);
+                    }
                 }
             }
         }

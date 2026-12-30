@@ -8,6 +8,9 @@
     
     // Track media playback state
     const mediaStates = {}; // { elementId: { playing: boolean, element: HTMLElement } }
+    const playbackTimers = [];
+    const playbackObservers = [];
+    const startedCounters = {};
     
     /**
      * Check if an element has play controls
@@ -26,14 +29,16 @@
      */
     function findMediaElement(elementId, elementData) {
         const mediaType = elementData.media_type || elementData.type;
+        const container = document.getElementById(elementId) || document.getElementById(`element-${elementId}`);
         if (mediaType === 'video') {
-            return document.getElementById(`video-${elementId}`) || 
-                   document.getElementById(`video-control-${elementId}`) ||
-                   document.querySelector(`#element-${elementId} video`);
+            const named = document.getElementById(`video-${elementId}`) ||
+                   document.getElementById(`video-control-${elementId}`);
+            return named ||
+                   (container && (container.querySelector('video') || container.querySelector('iframe[data-video-embed]')));
         } else if (mediaType === 'audio') {
             return document.getElementById(`audio-${elementId}`) || 
                    document.getElementById(`audio-control-${elementId}`) ||
-                   document.querySelector(`#element-${elementId} audio`);
+                   (container && container.querySelector('audio'));
         }
         return null;
     }
@@ -42,8 +47,17 @@
      * Play media element (or start counter)
      */
     function playMedia(elementId, elementData) {
+        if (mediaStates[elementId] && mediaStates[elementId].playing) {
+            return;
+        }
+        if (window.MediaPlayer && window.MediaPlayer.isPlaying && window.MediaPlayer.isPlaying(elementId)) {
+            return;
+        }
         // Check if this is a counter element
         if (elementData.type === 'counter') {
+            if (window.CounterManager && window.CounterManager.isCounterRunning && window.CounterManager.isCounterRunning(elementId)) {
+                return;
+            }
             if (window.CounterManager) {
                 // Get counter properties from element data
                 const properties = elementData.properties || {};
@@ -54,7 +68,10 @@
                         counterText.textContent = displayText;
                     }
                 };
+                startedCounters[elementId] = true;
                 window.CounterManager.startCounter(elementId, properties, updateCallback, (id) => {
+                    startedCounters[id] = false;
+                    notifyMediaFinished(id);
                     // Completion callback: notify control that counter finished playing
                     if (window.socket && window.roomCode) {
                         window.socket.emit('media_finished', {
@@ -68,15 +85,43 @@
             }
         } else {
             // Regular media element (audio/video)
-            const mediaElement = findMediaElement(elementId, elementData);
-            if (mediaElement) {
-                mediaElement.play().then(() => {
-                    mediaStates[elementId] = { playing: true, element: mediaElement };
-                    // Update button states if they exist
-                    updatePlayPauseButtons(elementId, true);
+            const start = function () {
+                mediaStates[elementId] = { playing: true, element: findMediaElement(elementId, elementData) };
+                updatePlayPauseButtons(elementId, true);
+                notifyMediaStarted(elementId);
+                if (typeof window.triggerStopwatchStart === 'function') {
+                    window.triggerStopwatchStart(elementId, 'on_play');
+                }
+            };
+            if (window.MediaPlayer && window.MediaPlayer.play) {
+                const volume = (elementData.properties && elementData.properties.volume !== undefined)
+                    ? parseFloat(elementData.properties.volume)
+                    : 1.0;
+                window.MediaPlayer.play(elementId, elementData, {
+                    volume: volume,
+                    loop: elementData.loop === true,
+                    onStarted: start,
+                    onEnded: function () {
+                        mediaStates[elementId] = { playing: false, element: findMediaElement(elementId, elementData) };
+                        updatePlayPauseButtons(elementId, false);
+                        notifyMediaFinished(elementId);
+                        if (window.socket && window.roomCode) {
+                            window.socket.emit('media_finished', {
+                                room_code: window.roomCode,
+                                element_id: elementId
+                            });
+                        }
+                    }
                 }).catch(err => {
                     console.error(`Error playing media for element ${elementId}:`, err);
                 });
+            } else {
+                const mediaElement = findMediaElement(elementId, elementData);
+                if (mediaElement) {
+                    mediaElement.play().then(start).catch(err => {
+                        console.error(`Error playing media for element ${elementId}:`, err);
+                    });
+                }
             }
         }
     }
@@ -94,13 +139,17 @@
             }
         } else {
             // Regular media element (audio/video)
-            const mediaElement = findMediaElement(elementId, elementData);
-            if (mediaElement) {
-                mediaElement.pause();
-                mediaStates[elementId] = { playing: false, element: mediaElement };
-                // Update button states if they exist
-                updatePlayPauseButtons(elementId, false);
+            if (window.MediaPlayer && window.MediaPlayer.pause) {
+                window.MediaPlayer.pause(elementId);
+            } else if (window.VideoLinks && window.VideoLinks.pause) {
+                window.VideoLinks.pause(elementId);
             }
+            const mediaElement = findMediaElement(elementId, elementData);
+            if (mediaElement && typeof mediaElement.pause === 'function') {
+                mediaElement.pause();
+            }
+            mediaStates[elementId] = { playing: false, element: mediaElement };
+            updatePlayPauseButtons(elementId, false);
         }
     }
     
@@ -204,6 +253,7 @@
                 playMedia(elementId, elementData);
                 timerId = null;
             }, delay * 1000);
+            playbackTimers.push(timerId);
         };
         
         if (trigger === 'page_load') {
@@ -213,7 +263,7 @@
             // Wait for trigger element to appear
             if (triggerElementId) {
                 const observer = new MutationObserver(() => {
-                    const triggerElement = document.getElementById(`element-${triggerElementId}`);
+                    const triggerElement = document.getElementById(triggerElementId) || document.getElementById(`element-${triggerElementId}`);
                     if (triggerElement && triggerElement.offsetParent !== null) {
                         // Element is visible
                         observer.disconnect();
@@ -222,12 +272,13 @@
                 });
                 
                 // Check immediately
-                const triggerElement = document.getElementById(`element-${triggerElementId}`);
+                const triggerElement = document.getElementById(triggerElementId) || document.getElementById(`element-${triggerElementId}`);
                 if (triggerElement && triggerElement.offsetParent !== null) {
                     startTimer();
                 } else {
                     // Watch for element to appear
                     observer.observe(document.body, { childList: true, subtree: true });
+                    playbackObservers.push(observer);
                 }
             }
         } else if (trigger === 'element_starts_playing') {
@@ -246,6 +297,7 @@
                                 startTimer();
                             }
                         }, 100);
+                        playbackTimers.push(checkCounter);
                         // Also check immediately
                         if (window.CounterManager.isCounterRunning(triggerElementId)) {
                             clearInterval(checkCounter);
@@ -268,12 +320,23 @@
                         const triggerMediaVideo = findMediaElement(triggerElementId, { type: 'video', media_type: 'video' });
                         if (triggerMediaVideo) {
                             // Listen for play event
-                            triggerMediaVideo.addEventListener('play', () => {
-                                startTimer();
-                            }, { once: true });
+                            if (typeof triggerMediaVideo.addEventListener === 'function' && triggerMediaVideo.tagName === 'VIDEO') {
+                                triggerMediaVideo.addEventListener('play', () => {
+                                    startTimer();
+                                }, { once: true });
+                            }
                             // Also check if already playing
-                            if (!triggerMediaVideo.paused) {
+                            if ((triggerMediaVideo.paused === false) || (window.MediaPlayer && window.MediaPlayer.isPlaying && window.MediaPlayer.isPlaying(triggerElementId)) || (window.VideoLinks && window.VideoLinks.isPlaying && window.VideoLinks.isPlaying(triggerElementId))) {
                                 startTimer();
+                            } else if (triggerMediaVideo.tagName === 'IFRAME') {
+                                const waitForEmbed = setInterval(() => {
+                                    if ((window.VideoLinks && window.VideoLinks.isPlaying && window.VideoLinks.isPlaying(triggerElementId)) ||
+                                        (window.MediaPlayer && window.MediaPlayer.isPlaying && window.MediaPlayer.isPlaying(triggerElementId))) {
+                                        clearInterval(waitForEmbed);
+                                        startTimer();
+                                    }
+                                }, 100);
+                                playbackTimers.push(waitForEmbed);
                             }
                             return;
                         }
@@ -283,7 +346,7 @@
                             startTimer();
                         }, { once: true });
                         // Also check if already playing
-                        if (!triggerMedia.paused) {
+                        if (!triggerMedia.paused || (window.MediaPlayer && window.MediaPlayer.isPlaying && window.MediaPlayer.isPlaying(triggerElementId))) {
                             startTimer();
                         }
                         return;
@@ -292,6 +355,11 @@
                 
                 // Fallback: poll for element to exist
                 const checkExists = setInterval(() => {
+                    if (window.MediaPlayer && window.MediaPlayer.isPlaying && window.MediaPlayer.isPlaying(triggerElementId)) {
+                        clearInterval(checkExists);
+                        startTimer();
+                        return;
+                    }
                     // Check for counter first
                     if (window.CounterManager && window.CounterManager.isCounterRunning(triggerElementId)) {
                         clearInterval(checkExists);
@@ -313,6 +381,7 @@
                         }
                     }
                 }, 100);
+                playbackTimers.push(checkExists);
             }
         } else if (trigger === 'element_finishes_playing') {
             // Wait for trigger element to finish playing
@@ -324,16 +393,12 @@
                     if (counterText && window.CounterManager) {
                         // It's a counter - watch for it to stop
                         const checkCounter = setInterval(() => {
-                            if (!window.CounterManager.isCounterRunning(triggerElementId)) {
+                            if (startedCounters[triggerElementId] && !window.CounterManager.isCounterRunning(triggerElementId)) {
                                 clearInterval(checkCounter);
                                 startTimer();
                             }
                         }, 100);
-                        // Also check immediately
-                        if (!window.CounterManager.isCounterRunning(triggerElementId)) {
-                            clearInterval(checkCounter);
-                            startTimer();
-                        }
+                        playbackTimers.push(checkCounter);
                         return;
                     }
                 }
@@ -343,16 +408,21 @@
                     const triggerMedia = findMediaElement(triggerElementId, { type: 'audio', media_type: 'audio' }) ||
                                        findMediaElement(triggerElementId, { type: 'video', media_type: 'video' });
                     if (triggerMedia) {
-                        triggerMedia.addEventListener('ended', () => {
-                            startTimer();
-                        }, { once: true });
+                        if (triggerMedia.tagName === 'IFRAME' && window.VideoLinks && window.VideoLinks.onEnded) {
+                            window.VideoLinks.onEnded(triggerElementId, startTimer);
+                        } else if (typeof triggerMedia.addEventListener === 'function') {
+                            triggerMedia.addEventListener('ended', () => {
+                                startTimer();
+                            }, { once: true });
+                        }
                         // If already ended, start immediately
                         if (triggerMedia.ended) {
                             startTimer();
                         }
                     } else {
                         // Check again after a short delay
-                        setTimeout(checkFinished, 100);
+                        const retryId = setTimeout(checkFinished, 100);
+                        playbackTimers.push(retryId);
                     }
                 };
                 checkFinished();
@@ -419,7 +489,11 @@
         const pages = quiz.pages || [];
         console.log('[MediaControlManager] Checking', pages.length, 'pages for waiting elements');
         
+        const currentPageIndex = (window.quiz && typeof window.currentDisplayPageIndex === 'number')
+            ? window.currentDisplayPageIndex
+            : null;
         pages.forEach((page, pageIndex) => {
+            if (currentPageIndex !== null && pageIndex !== currentPageIndex) return;
             if (!page.elements) return;
             
             Object.keys(page.elements).forEach(otherElementId => {
@@ -447,32 +521,7 @@
                         const delay = (mediaConfig.timer_delay || 0) * 1000;
                         
                         const triggerElement = () => {
-                            if (otherElement.type === 'counter') {
-                                // Start the counter
-                                if (window.CounterManager) {
-                                    const properties = otherElement.properties || {};
-                                    const updateCallback = (id, value, displayText) => {
-                                        const counterText = document.getElementById(`counter-text-${id}`);
-                                        if (counterText) {
-                                            counterText.textContent = displayText;
-                                        }
-                                    };
-                                    console.log('[MediaControlManager] Starting counter:', otherElementId);
-                                    window.CounterManager.startCounter(otherElementId, properties, updateCallback, (id) => {
-                                        // Completion callback: notify control that counter finished playing
-                                        if (window.socket && window.roomCode) {
-                                            window.socket.emit('media_finished', {
-                                                room_code: window.roomCode,
-                                                element_id: id
-                                            });
-                                        }
-                                    });
-                                    mediaStates[otherElementId] = { playing: true, element: null };
-                                    updatePlayPauseButtons(otherElementId, true);
-                                } else {
-                                    console.warn('[MediaControlManager] CounterManager not available');
-                                }
-                            } else if (hasPlayControls(otherElement)) {
+                            if (otherElement.type === 'counter' || hasPlayControls(otherElement)) {
                                 // Start other playable media element (audio/video)
                                 console.log('[MediaControlManager] Starting media element:', otherElementId);
                                 playMedia(otherElementId, otherElement);
@@ -481,7 +530,7 @@
                         
                         if (delay > 0) {
                             console.log('[MediaControlManager] Delaying trigger by', delay, 'ms');
-                            setTimeout(triggerElement, delay);
+                            playbackTimers.push(setTimeout(triggerElement, delay));
                         } else {
                             triggerElement();
                         }
@@ -489,6 +538,45 @@
                 }
             });
         });
+    }
+
+    function notifyMediaFinished(elementId) {
+        let quiz = window.quiz;
+        if (!quiz || !quiz.pages) return;
+        const currentPageIndex = (typeof window.currentDisplayPageIndex === 'number')
+            ? window.currentDisplayPageIndex
+            : null;
+        quiz.pages.forEach((page, pageIndex) => {
+            if (currentPageIndex !== null && pageIndex !== currentPageIndex) return;
+            if (!page.elements) return;
+            Object.keys(page.elements).forEach(otherElementId => {
+                const otherElement = page.elements[otherElementId];
+                const mediaConfig = otherElement.media_config || {};
+                if (mediaConfig.timer_trigger === 'element_finishes_playing' && mediaConfig.timer_trigger_element === elementId) {
+                    const delay = (mediaConfig.timer_delay || 0) * 1000;
+                    const triggerElement = function () {
+                        playMedia(otherElementId, otherElement);
+                    };
+                    if (delay > 0) {
+                        playbackTimers.push(setTimeout(triggerElement, delay));
+                    } else {
+                        triggerElement();
+                    }
+                }
+            });
+        });
+    }
+
+    function cancelAutomaticPlayback() {
+        playbackTimers.forEach(function (timerId) {
+            clearTimeout(timerId);
+            clearInterval(timerId);
+        });
+        playbackTimers.length = 0;
+        playbackObservers.forEach(function (observer) {
+            try { observer.disconnect(); } catch (e) {}
+        });
+        playbackObservers.length = 0;
     }
 
     // Public API
@@ -500,6 +588,8 @@
         handleAutomaticPlayback: handleAutomaticPlayback,
         findMediaElement: findMediaElement,
         notifyMediaStarted: notifyMediaStarted,
+        notifyMediaFinished: notifyMediaFinished,
+        cancelAutomaticPlayback: cancelAutomaticPlayback,
         getMediaState: function(elementId) {
             return mediaStates[elementId] || { playing: false, element: null };
         },

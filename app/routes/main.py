@@ -107,6 +107,9 @@ def get_room_participants(room_code):
 @bp.route('/quizmaster')
 def quizmaster():
     """Quizmaster dashboard."""
+    from flask import session, redirect, url_for
+    if not session.get('is_quizmaster'):
+        return redirect(url_for('main.quizmaster_login'))
     return render_template('quizmaster.html')
 
 @bp.route('/quizmaster/login')
@@ -132,6 +135,9 @@ def quizmaster_login():
 @bp.route('/quizmaster/create')
 def quizmaster_create():
     """Quiz creation/editing page."""
+    from flask import session, redirect, url_for
+    if not session.get('is_quizmaster'):
+        return redirect(url_for('main.quizmaster_login'))
     return render_template('quiz_editor.html')
 
 @bp.route('/display/<room_code>')
@@ -184,8 +190,8 @@ def api_tvdisplay_version(room_code):
     if room.get('ended', False):
         return jsonify({'error': 'Quiz has ended', 'version': 0}), 404
     
-    version = get_version(room_code)
-    return jsonify({'version': version, 'running': True})
+    version = room.get('version', get_version(room_code))
+    return jsonify({'version': version, 'running': True}), 200, {'Cache-Control': 'no-store'}
 
 @bp.route('/api/tvdisplay/image/<room_code>')
 def api_tvdisplay_image(room_code):
@@ -264,6 +270,10 @@ def api_tvdisplay(room_code):
     pages = quiz.get('pages', [])
     current_page_index = room.get('current_page', 0)
     current_page = pages[current_page_index] if current_page_index < len(pages) else None
+
+    from app.routes.websocket import _sanitize_quiz_for_participant, _sanitize_page_for_participant
+    quiz = _sanitize_quiz_for_participant(quiz)
+    current_page = _sanitize_page_for_participant(current_page)
     
     # Get participants and scores
     participants_dict = {pid: {'name': p.get('name'), 'avatar': p.get('avatar')}
@@ -279,6 +289,28 @@ def api_tvdisplay(room_code):
         'participants': participants_dict,
         'scores': scores
     })
+
+@bp.route('/api/rooms/<room_code>/state')
+def api_room_state(room_code):
+    """Snapshot endpoint used by clients to heal missed socket updates."""
+    from flask import jsonify, session, request
+    from app.utils.room_manager import get_room, build_room_snapshot
+
+    room = get_room(room_code)
+    if not room or room.get('ended', False):
+        return jsonify({'error': 'Room not found', 'running': False, 'ended': True}), 404
+
+    is_owner = (
+        session.get('is_quizmaster')
+        and session.get('username')
+        and session.get('username') == room.get('quizmaster')
+    )
+    snapshot = build_room_snapshot(room, include_answers=is_owner, include_quiz=False)
+    participant_id = request.args.get('participant_id')
+    if participant_id and participant_id in (room.get('participants') or {}):
+        from app.utils.scoring import question_points_for_participant
+        snapshot['question_points'] = question_points_for_participant(room, participant_id)
+    return jsonify(snapshot), 200, {'Cache-Control': 'no-store'}
 
 @bp.route('/participant/<room_code>')
 def participant(room_code):
@@ -319,4 +351,25 @@ def control(room_code):
         return redirect(url_for('main.quizmaster'))
     
     return render_template('control.html', room_code=room_code)
+
+@bp.route('/quizmaster/preview/<room_code>')
+def quizmaster_preview(room_code):
+    """Editor preview that shows display, participants, and control together."""
+    from flask import session, redirect, url_for, flash
+    from app.utils.room_manager import get_room
+
+    if not session.get('is_quizmaster'):
+        return redirect(url_for('main.quizmaster_login'))
+
+    room = get_room(room_code)
+    if not room:
+        flash('Preview not found or expired', 'error')
+        return redirect(url_for('main.quizmaster'))
+
+    username = session.get('username')
+    if room.get('quizmaster') != username:
+        flash('Access denied. Only the quizmaster who started this preview can open it.', 'error')
+        return redirect(url_for('main.quizmaster'))
+
+    return render_template('preview.html', room_code=room_code)
 

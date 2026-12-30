@@ -4,24 +4,96 @@ Quiz migration utilities for migrating quizzes from localhost to server.
 import json
 import re
 import os
+import ipaddress
 from pathlib import Path
+from urllib.parse import urlparse
 from flask import current_app
 import requests
 from typing import Dict, List, Set, Any, Optional
 import paramiko
 from io import BytesIO
 
+_OLD_MIGRATION_HOSTS = {'40.233.70.245'}
+_DEFAULT_SERVER_IP = '192.168.2.86'
+_DEFAULT_APP_PATH = '/quizia'
+
+
+def _project_root() -> Path:
+    return Path(__file__).resolve().parent.parent.parent
+
+
+def _load_deploy_config() -> Dict[str, Any]:
+    """Load the shared BlackGrid deploy config used by the other apps."""
+    candidates = [
+        _project_root().parent / 'ssh' / 'deploy_config.json',
+        _project_root().parent / 'ssh' / 'deploy_config',
+        _project_root() / 'ssh' / 'deploy_config.json',
+    ]
+    for path in candidates:
+        if not path.exists():
+            continue
+        try:
+            data = json.loads(path.read_text(encoding='utf-8'))
+            if isinstance(data, dict):
+                return data
+        except Exception:
+            continue
+    return {}
+
+
 def get_server_url():
-    """Get the server URL from environment variable."""
-    return os.environ.get('MIGRATION_SERVER_URL', 'http://40.233.70.245')
+    """Return the deployed Quizia base URL on the living-room server."""
+    env_url = (os.environ.get('MIGRATION_SERVER_URL') or '').strip().rstrip('/')
+    if env_url:
+        host = urlparse(env_url).hostname or ''
+        if host not in _OLD_MIGRATION_HOSTS:
+            return env_url
+
+    cfg = _load_deploy_config()
+    internal_ip = (cfg.get('internalIP') or _DEFAULT_SERVER_IP).strip()
+    return f'https://{internal_ip}{_DEFAULT_APP_PATH}'
+
 
 def get_ssh_config():
-    """Get SSH configuration from environment variables."""
+    """Get SSH configuration for the living-room deploy server."""
+    cfg = _load_deploy_config()
+    default_key = str(_project_root().parent / 'ssh' / 'ssh-key-2025-12-26.key')
+    host = os.environ.get('MIGRATION_SSH_HOST') or cfg.get('internalIP') or _DEFAULT_SERVER_IP
+    if host in _OLD_MIGRATION_HOSTS:
+        host = cfg.get('internalIP') or _DEFAULT_SERVER_IP
+    user = os.environ.get('MIGRATION_SSH_USER') or cfg.get('username') or 'remoteterminal'
+    if user == 'root' and (os.environ.get('MIGRATION_SSH_HOST') in (None, '', *_OLD_MIGRATION_HOSTS)):
+        user = cfg.get('username') or 'remoteterminal'
+    key_path = Path(os.environ.get('MIGRATION_SSH_KEY_PATH') or default_key)
+    if not key_path.is_absolute():
+        key_path = (_project_root() / key_path).resolve()
     return {
-        'host': os.environ.get('MIGRATION_SSH_HOST', '40.233.70.245'),
-        'user': os.environ.get('MIGRATION_SSH_USER', 'root'),
-        'key_path': os.environ.get('MIGRATION_SSH_KEY_PATH', 'ssh/ssh-key-2025-12-26.key')
+        'host': host,
+        'user': user,
+        'key_path': str(key_path)
     }
+
+
+def ssl_verify_for(server_url: str) -> bool:
+    """Living-room HTTPS uses a hostname cert, so IP URLs cannot verify."""
+    host = urlparse(server_url).hostname or ''
+    try:
+        ipaddress.ip_address(host)
+        return False
+    except ValueError:
+        return True
+
+
+def _server_session(server_url: str) -> requests.Session:
+    session = requests.Session()
+    session.verify = ssl_verify_for(server_url)
+    if session.verify is False:
+        try:
+            import urllib3
+            urllib3.disable_warnings(urllib3.exceptions.InsecureRequestWarning)
+        except Exception:
+            pass
+    return session
 
 def is_localhost():
     """Check if the app is running on localhost."""
@@ -58,6 +130,8 @@ def extract_media_references(quiz_data: Dict) -> Set[str]:
                             if match:
                                 filename = match.group(1)
                                 media_files.add(filename)
+                        elif v.startswith('link_'):
+                            media_files.add(v)
                         elif v.endswith(('.jpg', '.jpeg', '.png', '.gif', '.webp', '.svg', 
                                        '.mp4', '.webm', '.mp3', '.wav', '.ogg', '.pdf')):
                             # Only add if it looks like a filename (not a full URL)
@@ -223,7 +297,7 @@ def upload_file_via_api(file_path: Path, filename: str, server_url: str,
     try:
         # First, login to get session
         login_url = f"{server_url}/api/auth/login"
-        session = requests.Session()
+        session = _server_session(server_url)
         
         login_response = session.post(login_url, json={
             'username': username,
@@ -350,7 +424,7 @@ def migrate_quiz(quiz_id: str, server_username: str, server_password: str,
         try:
             # Login to server
             login_url = f"{server_url}/api/auth/login"
-            session = requests.Session()
+            session = _server_session(server_url)
             
             login_response = session.post(login_url, json={
                 'username': server_username,

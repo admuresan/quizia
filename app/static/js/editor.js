@@ -30,21 +30,39 @@ function getViewSettings(view) {
         currentQuiz.view_settings[view] = { zoom: 100 };
     }
     
-    // Get canvas size from current page's view_config.size (single source of truth)
-    const page = currentQuiz.pages[currentPageIndex];
-    let canvasWidth = 1920;
-    let canvasHeight = 1080;
-    
-    if (page && page.views && page.views[view] && page.views[view].view_config && page.views[view].view_config.size) {
-        canvasWidth = page.views[view].view_config.size.width || 1920;
-        canvasHeight = page.views[view].view_config.size.height || 1080;
-    }
-    
-    // Return combined settings (zoom from view_settings, size from page)
+    const readCanvasSize = () => {
+        const page = currentQuiz.pages[currentPageIndex];
+        let canvasWidth = 1920;
+        let canvasHeight = 1080;
+        if (page && page.views && page.views[view] && page.views[view].view_config && page.views[view].view_config.size) {
+            canvasWidth = page.views[view].view_config.size.width || 1920;
+            canvasHeight = page.views[view].view_config.size.height || 1080;
+        }
+        return { canvasWidth, canvasHeight };
+    };
+
+    // Live settings object: zoom and canvas size writes persist to the real store.
+    // Callers such as zoom and canvas-resize mutate this object and expect those writes to stick.
     return {
-        canvas_width: canvasWidth,
-        canvas_height: canvasHeight,
-        zoom: currentQuiz.view_settings[view].zoom || 100
+        get canvas_width() {
+            return readCanvasSize().canvasWidth;
+        },
+        set canvas_width(value) {
+            setCanvasSize(view, value, this.canvas_height);
+        },
+        get canvas_height() {
+            return readCanvasSize().canvasHeight;
+        },
+        set canvas_height(value) {
+            setCanvasSize(view, this.canvas_width, value);
+        },
+        get zoom() {
+            return currentQuiz.view_settings[view].zoom || 100;
+        },
+        set zoom(value) {
+            const numeric = Number(value);
+            currentQuiz.view_settings[view].zoom = Number.isFinite(numeric) ? numeric : 100;
+        }
     };
 }
 
@@ -227,6 +245,9 @@ function updateElementPropertiesInQuiz(element) {
             elementData.properties[key] = element[key];
         }
     });
+    if (element.hasOwnProperty('content')) {
+        elementData.content = element.content;
+    }
     
     // For counter elements, copy all properties from element.properties to elementData.properties
     if (element.type === 'counter' && element.properties) {
@@ -249,6 +270,12 @@ function updateElementConfigInQuiz(element) {
     
     const page = currentQuiz.pages[currentPageIndex];
     if (!page) return;
+
+    // A selection left over from another page must not be written onto this page.
+    if (Editor.QuizStructure && Editor.QuizStructure.elementBelongsToPage &&
+        !Editor.QuizStructure.elementBelongsToPage(page, element)) {
+        return;
+    }
     
     // Ensure page is in new format
     if (Editor.QuizStructure && Editor.QuizStructure.ensurePageNewFormat) {
@@ -579,223 +606,204 @@ document.addEventListener('DOMContentLoaded', () => {
         window.Editor = {};
     }
     
-    // Handle paste events for images at document level (works even when displayable area doesn't have focus)
-    // This must run BEFORE the keyboard handler to prioritize image paste over element paste
-    document.addEventListener('paste', async (e) => {
-        // Only handle if we're in the editor
+    const ELEMENT_CLIPBOARD_MARKER = 'quizia-copied-element';
+
+    function canvasPastePosition() {
+        const displayableArea = document.getElementById('displayable-area');
+        const rect = displayableArea.getBoundingClientRect();
+        const canvasCenter = Editor.Utils.getCanvasCoordinates(rect.left + rect.width / 2, rect.top + rect.height / 2);
+        if (selectedElement) {
+            return {
+                x: (selectedElement.x || 0) + 10,
+                y: (selectedElement.y || 0) + 10
+            };
+        }
+        return { x: canvasCenter.x, y: canvasCenter.y };
+    }
+
+    function clipboardImageFile(clipboardData) {
+        if (!clipboardData) return null;
+        if (clipboardData.files && clipboardData.files.length) {
+            for (let i = 0; i < clipboardData.files.length; i++) {
+                const file = clipboardData.files[i];
+                if (file && String(file.type || '').startsWith('image/')) return file;
+            }
+        }
+        const items = clipboardData.items || [];
+        for (let i = 0; i < items.length; i++) {
+            const item = items[i];
+            if (item && String(item.type || '').indexOf('image') !== -1) {
+                return item.getAsFile();
+            }
+        }
+        return null;
+    }
+
+    function textToRichHtml(text) {
+        const escaped = String(text || '')
+            .replace(/&/g, '&amp;')
+            .replace(/</g, '&lt;')
+            .replace(/>/g, '&gt;');
+        return escaped.split(/\r?\n/).map(function(line) {
+            return '<p>' + (line || '<br>') + '</p>';
+        }).join('');
+    }
+
+    function addImageElementToCanvas(filename, pasteX, pasteY) {
+        const src = '/api/media/serve/' + filename;
+        const placeImage = function(width, height, x, y) {
+            const element = {
+                id: 'element-' + Date.now(),
+                type: 'image',
+                media_type: 'image',
+                view: 'display',
+                x: x,
+                y: y,
+                width: width,
+                height: height,
+                visible: true,
+                is_question: false,
+                answer_type: 'text',
+                src: src,
+                media_url: src,
+                filename: filename,
+                file_name: filename
+            };
+            if (Editor.QuizStructure && Editor.QuizStructure.setPageElement) {
+                const currentPage = currentQuiz.pages[currentPageIndex];
+                const updatedPage = Editor.QuizStructure.setPageElement(currentPage, element);
+                if (currentQuiz && currentQuiz.pages && currentQuiz.pages[currentPageIndex] === currentPage) {
+                    currentQuiz.pages[currentPageIndex] = updatedPage;
+                }
+            }
+            renderCanvas();
+            selectElement(element);
+            autosaveQuiz();
+        };
+
+        const img = new Image();
+        img.onload = function() {
+            placeImage(img.naturalWidth || 200, img.naturalHeight || 150, pasteX - (img.naturalWidth || 200) / 2, pasteY - (img.naturalHeight || 150) / 2);
+        };
+        img.onerror = function() {
+            placeImage(200, 150, pasteX - 100, pasteY - 75);
+        };
+        img.src = src;
+    }
+
+    function pasteCopiedElement() {
+        const position = canvasPastePosition();
+        if (Editor.CopyPaste && Editor.CopyPaste.pasteElement) {
+            Editor.CopyPaste.pasteElement(
+                position.x, position.y,
+                () => currentQuiz,
+                () => currentPageIndex,
+                () => currentView,
+                renderCanvas,
+                selectElement,
+                autosaveQuiz
+            );
+        }
+    }
+
+    function pasteTextAsRichText(text) {
+        const currentPage = currentQuiz.pages[currentPageIndex];
+        const isStatusOrResultPage = currentPage &&
+            (currentPage.page_type === 'status_page' || currentPage.page_type === 'result_page');
+        if (isStatusOrResultPage) return;
+
+        const position = canvasPastePosition();
+        const element = {
+            id: 'element-' + Date.now(),
+            type: 'richtext',
+            view: 'display',
+            x: position.x,
+            y: position.y,
+            width: 300,
+            height: 150,
+            visible: true,
+            is_question: false,
+            answer_type: 'text',
+            rotation: 0,
+            content: textToRichHtml(text),
+            font_size: 16,
+            text_color: '#000000',
+            background_color: 'transparent'
+        };
+
+        if (Editor.QuizStructure && Editor.QuizStructure.setPageElement) {
+            const updatedPage = Editor.QuizStructure.setPageElement(currentPage, element);
+            if (currentQuiz && currentQuiz.pages && currentQuiz.pages[currentPageIndex] === currentPage) {
+                currentQuiz.pages[currentPageIndex] = updatedPage;
+            }
+        }
+
+        renderCanvas();
+        selectElement(element);
+        autosaveQuiz();
+    }
+
+    function editorPasteAllowed(event) {
+        if (window.ImagePasteModal && window.ImagePasteModal.isOpen && window.ImagePasteModal.isOpen()) {
+            return false;
+        }
+        const target = event.target;
+        if (!target) return true;
+        if (target.tagName === 'INPUT' || target.tagName === 'TEXTAREA') {
+            return false;
+        }
+        return true;
+    }
+
+    // Handle paste events at document level so Ctrl+V works even when the canvas is not focused
+    document.addEventListener('paste', (e) => {
         const displayableArea = document.getElementById('displayable-area');
         if (!displayableArea) return;
-        
-        // Check if we're on a status/result page
+
         const currentPage = currentQuiz.pages[currentPageIndex];
-        const isStatusOrResultPage = currentPage && 
+        const isStatusOrResultPage = currentPage &&
             (currentPage.page_type === 'status_page' || currentPage.page_type === 'result_page');
-        
-        if (isStatusOrResultPage) {
-            return; // Don't paste on status/result pages
-        }
-        
-        // Only handle paste if we're in display view
-        if (currentView !== 'display') {
+        if (isStatusOrResultPage) return;
+        if (currentView !== 'display') return;
+        if (!editorPasteAllowed(e)) return;
+
+        const imageFile = clipboardImageFile(e.clipboardData);
+        const clipboardText = e.clipboardData ? (e.clipboardData.getData('text/plain') || '') : '';
+        const copiedElementMarker = clipboardText === ELEMENT_CLIPBOARD_MARKER;
+        const hasCopiedElement = Editor.CopyPaste && Editor.CopyPaste.hasCopiedElement();
+
+        if (imageFile) {
+            e.preventDefault();
+            e.stopPropagation();
+            e.stopImmediatePropagation();
+            const position = canvasPastePosition();
+            if (window.ImagePasteModal && window.ImagePasteModal.open) {
+                window.ImagePasteModal.open(imageFile, function(data) {
+                    if (data && data.filename) {
+                        addImageElementToCanvas(data.filename, position.x, position.y);
+                    }
+                });
+            }
             return;
         }
-        
-        // Don't handle if user is typing in an input field
-        const target = e.target;
-        const isInputField = target.tagName === 'INPUT' || 
-                            target.tagName === 'TEXTAREA' ||
-                            target.isContentEditable;
-        
-        if (isInputField) {
-            return; // Let the input field handle it
-        }
-        
-        // UNIFIED CLIPBOARD: Check both internal element copy and external clipboard
-        // Determine which was copied most recently using timestamps
-        const items = e.clipboardData?.items;
-        let imageFile = null;
-        const now = Date.now();
-        
-        if (items) {
-            for (let i = 0; i < items.length; i++) {
-                if (items[i].type.indexOf('image') !== -1) {
-                    imageFile = items[i].getAsFile();
-                    // Track when we detect an image in clipboard
-                    // If this is the first time we see it, or it's been a while, assume it's new
-                    if (Editor.CopyPaste) {
-                        const timeSinceLastDetection = now - (Editor.CopyPaste.clipboardImageDetectedAt || 0);
-                        // If we haven't seen an image recently (more than 1 second), assume it's a new copy
-                        if (timeSinceLastDetection > 1000) {
-                            Editor.CopyPaste.clipboardImageDetectedAt = now;
-                        }
-                    }
-                    break;
-                }
+
+        if (clipboardText && !copiedElementMarker) {
+            if (hasEditableTextSelection()) {
+                return;
             }
-        }
-        
-        const hasCopiedElement = Editor.CopyPaste && Editor.CopyPaste.hasCopiedElement();
-        const elementCopyTime = Editor.CopyPaste?.lastCopiedTimestamp || 0;
-        const imageDetectedTime = Editor.CopyPaste?.clipboardImageDetectedAt || 0;
-        const lastCopyWasElement = Editor.CopyPaste?.lastCopiedType === 'element';
-        
-        // Determine which to paste based on temporal priority
-        // Priority: If element was copied recently (within last 5 seconds), it's the most recent action
-        // Otherwise, if image exists in clipboard, use that
-        let shouldPasteElement = false;
-        let shouldPasteImage = false;
-        
-        const timeSinceElementCopy = now - elementCopyTime;
-        const RECENT_COPY_THRESHOLD = 5000; // 5 seconds - if element was copied within this time, it's recent
-        
-        if (hasCopiedElement && imageFile) {
-            // Both exist - if element was copied recently, prioritize it
-            // Otherwise, assume image is what user wants (it's in clipboard now)
-            if (lastCopyWasElement && timeSinceElementCopy < RECENT_COPY_THRESHOLD) {
-                // Element was copied recently, so it's the most recent action
-                shouldPasteElement = true;
-            } else {
-                // Element is old or wasn't the last copy type, so image is what user wants
-                shouldPasteImage = true;
-            }
-        } else if (hasCopiedElement && lastCopyWasElement) {
-            // Only element exists
-            shouldPasteElement = true;
-        } else if (imageFile) {
-            // Only image exists
-            shouldPasteImage = true;
-        }
-        
-        // Paste element if it's the most recent
-        if (shouldPasteElement) {
             e.preventDefault();
             e.stopPropagation();
-            
-            // Get paste position (center of displayable area or mouse position if available)
-            const rect = displayableArea.getBoundingClientRect();
-            let pasteX = rect.width / 2;
-            let pasteY = rect.height / 2;
-            
-            // Use selected element position if available
-            if (selectedElement) {
-                pasteX = (selectedElement.x || 0) + 10;
-                pasteY = (selectedElement.y || 0) + 10;
-            }
-            
-            if (Editor.CopyPaste.pasteElement) {
-                Editor.CopyPaste.pasteElement(
-                    pasteX, pasteY,
-                    () => currentQuiz,
-                    () => currentPageIndex,
-                    () => currentView,
-                    renderCanvas,
-                    selectElement,
-                    autosaveQuiz
-                );
-            }
-            return; // Exit early - element paste handled
+            e.stopImmediatePropagation();
+            pasteTextAsRichText(clipboardText);
+            return;
         }
-        
-        // Paste image if it's the most recent
-        if (shouldPasteImage) {
-            // Image found in clipboard - track it for temporal comparison
+
+        if (hasCopiedElement || copiedElementMarker) {
             e.preventDefault();
             e.stopPropagation();
-            
-            // Track that an image was detected/pasted (for temporal tracking)
-            if (Editor.CopyPaste) {
-                Editor.CopyPaste.lastCopiedType = 'image';
-                Editor.CopyPaste.lastCopiedTimestamp = Editor.CopyPaste.clipboardImageDetectedAt || Date.now();
-            }
-            
-            // Get paste position (center of displayable area)
-            const rect = displayableArea.getBoundingClientRect();
-            let pasteX = rect.width / 2;
-            let pasteY = rect.height / 2;
-            
-            // Upload the image
-            if (Editor.MediaModal && Editor.MediaModal.uploadMediaFile) {
-                const result = await Editor.MediaModal.uploadMediaFile(imageFile, 'image');
-                if (result && result.success) {
-                    // Create media element with the uploaded image
-                    const img = new Image();
-                    img.onload = () => {
-                        const element = {
-                            id: `element-${Date.now()}`,
-                            type: 'image',
-                            media_type: 'image',
-                            view: 'display',
-                            x: pasteX - img.naturalWidth / 2, // Center the image
-                            y: pasteY - img.naturalHeight / 2,
-                            width: img.naturalWidth,
-                            height: img.naturalHeight,
-                            visible: true,
-                            is_question: false,
-                            answer_type: 'text',
-                            src: `/api/media/serve/${result.filename}`,
-                            filename: result.filename
-                        };
-                        
-                        // Use QuizStructure helper to add element
-                        if (Editor.QuizStructure && Editor.QuizStructure.setPageElement) {
-                            const currentPage = currentQuiz.pages[currentPageIndex];
-                            const updatedPage = Editor.QuizStructure.setPageElement(currentPage, element);
-                            if (currentQuiz && currentQuiz.pages && currentQuiz.pages[currentPageIndex] === currentPage) {
-                                currentQuiz.pages[currentPageIndex] = updatedPage;
-                            }
-                            
-                            // Audio/video elements are controlled via play/pause button in visibility panel
-                            // No separate control element needed
-                        }
-                        
-                        // Render the canvas and select the new element
-                        renderCanvas();
-                        selectElement(element);
-                        autosaveQuiz();
-                    };
-                    img.onerror = () => {
-                        // Fallback to default size if image fails to load
-                        const element = {
-                            id: `element-${Date.now()}`,
-                            type: 'image',
-                            media_type: 'image',
-                            view: 'display',
-                            x: pasteX - 100,
-                            y: pasteY - 75,
-                            width: 200,
-                            height: 150,
-                            visible: true,
-                            is_question: false,
-                            answer_type: 'text',
-                            src: `/api/media/serve/${result.filename}`,
-                            filename: result.filename
-                        };
-                        
-                        // Use QuizStructure helper to add element
-                        if (Editor.QuizStructure && Editor.QuizStructure.setPageElement) {
-                            const currentPage = currentQuiz.pages[currentPageIndex];
-                            const updatedPage = Editor.QuizStructure.setPageElement(currentPage, element);
-                            if (currentQuiz && currentQuiz.pages && currentQuiz.pages[currentPageIndex] === currentPage) {
-                                currentQuiz.pages[currentPageIndex] = updatedPage;
-                            }
-                            
-                            // Audio/video elements are controlled via play/pause button in visibility panel
-                            // No separate control element needed
-                        }
-                        
-                        renderCanvas();
-                        selectElement(element);
-                        autosaveQuiz();
-                    };
-                img.src = `/api/media/serve/${result.filename}`;
-                } else {
-                    alert('Failed to upload pasted image');
-                }
-            }
-            return; // Exit early - image paste handled
+            e.stopImmediatePropagation();
+            pasteCopiedElement();
         }
-        
-        // No image in clipboard and no element was copied - nothing to paste
     });
     
     // Initialize context menu
@@ -1130,12 +1138,13 @@ document.addEventListener('DOMContentLoaded', () => {
             
             const displayableArea = document.getElementById('displayable-area');
             const rect = displayableArea.getBoundingClientRect();
-            const x = rect.width / 2 - 100; // Center minus half element width
-            const y = rect.height / 2 - 50;  // Center minus half element height
+            const canvasCenter = Editor.Utils.getCanvasCoordinates(rect.left + rect.width / 2, rect.top + rect.height / 2);
+            const x = canvasCenter.x - 100; // Center minus half element width
+            const y = canvasCenter.y - 50;  // Center minus half element height
             addElement(item.dataset.type, x, y);
         });
     });
-    
+
     // Shape item drag and click handlers
     document.querySelectorAll('.shape-item').forEach(item => {
         item.setAttribute('draggable', 'true');
@@ -1166,8 +1175,9 @@ document.addEventListener('DOMContentLoaded', () => {
             
             const displayableArea = document.getElementById('displayable-area');
             const rect = displayableArea.getBoundingClientRect();
-            const x = rect.width / 2 - 100; // Center minus half element width
-            const y = rect.height / 2 - 50;  // Center minus half element height
+            const canvasCenter = Editor.Utils.getCanvasCoordinates(rect.left + rect.width / 2, rect.top + rect.height / 2);
+            const x = canvasCenter.x - 100; // Center minus half element width
+            const y = canvasCenter.y - 50;  // Center minus half element height
             addElement(item.dataset.type, x, y);
         });
     });
@@ -1202,19 +1212,32 @@ document.addEventListener('DOMContentLoaded', () => {
             const elementType = e.dataTransfer.getData('element-type');
             if (!elementType) return; // No element type means drag was cancelled
             
-            const rect = displayableArea.getBoundingClientRect();
-            const x = e.clientX - rect.left;
-            const y = e.clientY - rect.top;
-            addElement(elementType, x, y);
+            const dropCoords = Editor.Utils.getCanvasCoordinates(e.clientX, e.clientY);
+            addElement(elementType, dropCoords.x, dropCoords.y);
         });
         
+        // Remember whether the press started on an element. Selecting another text box
+        // can rebuild that element's contents before the click finishes, which would
+        // otherwise look like a click on the background.
+        let pointerDownOnElement = false;
+        displayableArea.addEventListener('mousedown', (e) => {
+            const target = e.target;
+            pointerDownOnElement = !!(target.closest && (
+                target.closest('.canvas-element') ||
+                target.closest('.question-container') ||
+                target.closest('[id^="element-nav-"]')
+            ));
+        });
+
         // Deselect element when clicking on empty space (non-selectable area)
         displayableArea.addEventListener('click', (e) => {
         // Check if the click target is a selectable element or inside one
         const target = e.target;
-        const clickedElement = target.closest('.canvas-element') || 
+        const clickedElement = (target.closest && (
+                               target.closest('.canvas-element') || 
                                target.closest('.question-container') ||
-                               target.closest('[id^="element-nav-"]');
+                               target.closest('[id^="element-nav-"]')
+                               )) || pointerDownOnElement;
         
         // Don't deselect if clicking on interactive elements (inputs, buttons, selects, etc.)
         const isInteractiveElement = target.tagName === 'INPUT' || 
@@ -1236,6 +1259,7 @@ document.addEventListener('DOMContentLoaded', () => {
         if (!clickedElement && !isInteractiveElement && !isHandle && selectedElement) {
             deselectElement();
         }
+        pointerDownOnElement = false;
         });
         
         // Handle right-click on empty canvas space for paste
@@ -1264,9 +1288,9 @@ document.addEventListener('DOMContentLoaded', () => {
             e.stopPropagation();
             
             // Calculate canvas coordinates
-            const rect = displayableArea.getBoundingClientRect();
-            const x = e.clientX - rect.left;
-            const y = e.clientY - rect.top;
+            const pasteCoords = Editor.Utils.getCanvasCoordinates(e.clientX, e.clientY);
+            const x = pasteCoords.x;
+            const y = pasteCoords.y;
             
             // Show paste context menu
             if (Editor.ContextMenu && Editor.ContextMenu.showPasteMenu) {
@@ -1276,42 +1300,38 @@ document.addEventListener('DOMContentLoaded', () => {
         });
     }
     
-    // Keyboard shortcuts for copy/paste
-    document.addEventListener('keydown', (e) => {
-        // Only handle if not typing in an input field
-        const target = e.target;
-        const isInputField = target.tagName === 'INPUT' || 
-                            target.tagName === 'TEXTAREA' ||
-                            target.isContentEditable;
-        
-        if (isInputField) {
-            return; // Let the input field handle it
+    function hasEditableTextSelection() {
+        const active = document.activeElement;
+        if (!active) return false;
+        if (active.tagName === 'INPUT' || active.tagName === 'TEXTAREA') {
+            return active.selectionStart !== active.selectionEnd;
         }
-        
-        // Ctrl+C or Cmd+C to copy selected element
-        if ((e.ctrlKey || e.metaKey) && e.key === 'c') {
-            // Don't handle if user is typing in an input field
-            const target = e.target;
-            const isInputField = target.tagName === 'INPUT' || 
-                                target.tagName === 'TEXTAREA' ||
-                                target.isContentEditable;
-            
-            if (isInputField) {
-                return; // Let the input field handle it
-            }
-            
-            if (selectedElement && Editor.CopyPaste && Editor.CopyPaste.copyElement) {
-                e.preventDefault();
-                const success = Editor.CopyPaste.copyElement(selectedElement, () => currentQuiz, () => currentPageIndex);
-                if (!success) {
-                    console.warn('[Editor] Failed to copy element:', selectedElement);
-                }
-            }
+        if (active.isContentEditable) {
+            const selection = window.getSelection();
+            return !!(selection && !selection.isCollapsed && active.contains(selection.anchorNode));
         }
-        
-        // Ctrl+V or Cmd+V - paste is now handled entirely by the 'paste' event listener above
-        // This ensures image paste takes priority over element paste
-        // (No need to handle paste here since paste event handles both images and elements)
+        const selection = window.getSelection();
+        return !!(selection && !selection.isCollapsed && String(selection).trim());
+    }
+
+    // Copy the selected canvas element unless the user is copying selected text
+    document.addEventListener('copy', (e) => {
+        if (!selectedElement || !Editor.CopyPaste || !Editor.CopyPaste.copyElement) return;
+        if (hasEditableTextSelection()) return;
+        const active = document.activeElement;
+        if (active && (active.tagName === 'INPUT' || active.tagName === 'TEXTAREA') && active.id === 'quiz-name') {
+            return;
+        }
+
+        const success = Editor.CopyPaste.copyElement(selectedElement, () => currentQuiz, () => currentPageIndex);
+        if (!success) {
+            console.warn('[Editor] Failed to copy element:', selectedElement);
+            return;
+        }
+        e.preventDefault();
+        if (e.clipboardData) {
+            e.clipboardData.setData('text/plain', ELEMENT_CLIPBOARD_MARKER);
+        }
     });
     
     // Page management
@@ -1319,6 +1339,7 @@ document.addEventListener('DOMContentLoaded', () => {
         getCurrentQuiz: () => currentQuiz,
         getCurrentPageIndex: () => currentPageIndex,
         onPageAdded: (index) => {
+            releaseSelectionBeforePageChange();
             currentPageIndex = index;
             savePageIndexToCookie();
             renderPages();
@@ -1326,6 +1347,7 @@ document.addEventListener('DOMContentLoaded', () => {
             autosaveQuiz();
         },
         onPageSelected: (index) => {
+            releaseSelectionBeforePageChange();
             currentPageIndex = index;
             savePageIndexToCookie();
             renderPages();
@@ -1369,6 +1391,7 @@ document.addEventListener('DOMContentLoaded', () => {
             autosaveQuiz();
         },
         onDeletePage: (index) => {
+            releaseSelectionBeforePageChange();
             currentQuiz.pages.splice(index, 1);
             if (currentPageIndex >= index) {
                 if (currentPageIndex > 0) {
@@ -1419,6 +1442,22 @@ document.addEventListener('DOMContentLoaded', () => {
         renderCanvas();
     });
 
+    if (Editor.CopyPageModal && Editor.CopyPageModal.init) {
+        Editor.CopyPageModal.init({
+            getCurrentQuiz: () => currentQuiz,
+            getCurrentPageIndex: () => currentPageIndex,
+            onCopied: (newIndex) => {
+                currentPageIndex = newIndex;
+                selectedElement = null;
+                savePageIndexToCookie();
+                renderPages();
+                renderCanvas();
+                updateElementItemsState();
+                autosaveQuiz();
+            }
+        });
+    }
+
     // Autosave on quiz name change
     document.getElementById('quiz-name').addEventListener('input', debounce(() => {
         autosaveQuiz();
@@ -1428,6 +1467,54 @@ document.addEventListener('DOMContentLoaded', () => {
     document.getElementById('save-btn').addEventListener('click', async () => {
         await forceSaveQuiz();
     });
+
+    if (typeof BroadcastChannel !== 'undefined') {
+        const previewChannel = new BroadcastChannel('quizia-preview');
+        previewChannel.addEventListener('message', async (event) => {
+            if (!event.data || event.data.type !== 'save-for-preview') return;
+            await forceSaveQuiz();
+            previewChannel.postMessage({ type: 'preview-saved', quizId: getQuizIdGlobal() });
+        });
+    }
+
+    const previewBtn = document.getElementById('preview-btn');
+    if (previewBtn) {
+        previewBtn.addEventListener('click', async () => {
+            const previewWindow = window.open('about:blank', '_blank');
+            try {
+                await forceSaveQuiz();
+                const quizId = getQuizIdGlobal();
+                if (!quizId) {
+                    if (previewWindow) previewWindow.close();
+                    alert('Save the quiz before previewing.');
+                    return;
+                }
+                const response = await fetch((window.APP_BASE_PATH || '') + '/api/quiz/preview', {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify({
+                        quiz_id: quizId,
+                        page_index: currentPageIndex
+                    })
+                });
+                const data = await response.json();
+                if (!response.ok) {
+                    if (previewWindow) previewWindow.close();
+                    alert(data.error || 'Could not start preview');
+                    return;
+                }
+                const previewUrl = (window.APP_BASE_PATH || '') + '/quizmaster/preview/' + encodeURIComponent(data.room_code);
+                if (previewWindow) {
+                    previewWindow.location.href = previewUrl;
+                } else {
+                    window.open(previewUrl, '_blank');
+                }
+            } catch (error) {
+                if (previewWindow) previewWindow.close();
+                alert('Could not start preview');
+            }
+        });
+    }
 
     const backBtn = document.getElementById('back-btn');
     if (backBtn) {
@@ -1524,6 +1611,13 @@ document.addEventListener('DOMContentLoaded', () => {
             activeElement.isContentEditable
         );
         
+        // Ctrl+S or Cmd+S saves the quiz, including while typing in an editor field
+        if ((e.ctrlKey || e.metaKey) && (e.key === 's' || e.key === 'S')) {
+            e.preventDefault();
+            forceSaveQuiz();
+            return;
+        }
+
         // Ctrl+Z or Cmd+Z for undo
         if ((e.ctrlKey || e.metaKey) && e.key === 'z' && !e.shiftKey) {
             if (!isInputFocused && Editor.UndoRedo && Editor.UndoRedo.undo) {
@@ -1663,6 +1757,7 @@ function renderPages() {
         getCurrentQuiz: () => currentQuiz,
         getCurrentPageIndex: () => currentPageIndex,
         onPageSelected: (index) => {
+            releaseSelectionBeforePageChange();
             currentPageIndex = index;
             savePageIndexToCookie();
             renderPages();
@@ -1706,6 +1801,7 @@ function renderPages() {
             autosaveQuiz();
         },
         onDeletePage: (index) => {
+            releaseSelectionBeforePageChange();
             currentQuiz.pages.splice(index, 1);
             if (currentPageIndex >= index) {
                 if (currentPageIndex > 0) {
@@ -1848,15 +1944,61 @@ function addElement(type, x, y) {
     }
 }
 
+// Canvas clicks keep the element object from the last canvas render. After a paste
+// or a new text box, typing updates a different object and the quiz. Selecting the
+// stale canvas object would rebuild the editor from the old text.
+function liveElementForSelection(element) {
+    if (!element || !element.id || !currentQuiz || !currentQuiz.pages) {
+        return element;
+    }
+    const page = currentQuiz.pages[currentPageIndex];
+    if (!page || !Editor.QuizStructure || !Editor.QuizStructure.getViewElements) {
+        return element;
+    }
+    const views = [currentView, 'display', 'participant', 'control'];
+    const seen = {};
+    for (let i = 0; i < views.length; i++) {
+        const viewName = views[i];
+        if (!viewName || seen[viewName]) continue;
+        seen[viewName] = true;
+        const elements = Editor.QuizStructure.getViewElements(page, viewName) || [];
+        const found = elements.find(el => el.id === element.id);
+        if (found) return found;
+    }
+    return element;
+}
+
 // Element selection functions now in Editor.ElementSelection module
 function selectElement(element) {
+    const previousId = selectedElement && selectedElement.id;
+    element = liveElementForSelection(element);
     selectedElement = element;
     Editor.ElementSelection.selectElement(element);
+    document.dispatchEvent(new CustomEvent('quizia-editor-select', { detail: { element: element } }));
+    if (element && element.type === 'richtext' && previousId !== element.id) {
+        const editor = document.querySelector('.richtext-editor');
+        if (editor && editor.dataset.elementId === element.id) {
+            editor.focus();
+        }
+    }
 }
 
 function deselectElement() {
     selectedElement = null;
     Editor.ElementSelection.deselectElement();
+    document.dispatchEvent(new CustomEvent('quizia-editor-deselect'));
+}
+
+// Save any in-progress property edits on the current page, then clear selection
+// before the editor switches pages. Otherwise the properties panel can write the
+// previously selected element onto the page that is being opened.
+function releaseSelectionBeforePageChange() {
+    if (Editor.PropertiesPanel && Editor.PropertiesPanel.render) {
+        Editor.PropertiesPanel.render();
+    }
+    if (selectedElement) {
+        deselectElement();
+    }
 }
 
 function deleteSelectedElement() {
@@ -1915,53 +2057,54 @@ function addPropertyTextarea(container, label, value, onChange) {
     Editor.PropertiesPanel.addPropertyTextarea(container, label, value, onChange);
 }
 
-function updateElementDisplay() {
-    if (!selectedElement) return;
+function updateElementDisplay(element) {
+    const targetElement = element || selectedElement;
+    if (!targetElement) return;
     
-    const el = document.getElementById(selectedElement.id);
+    const el = document.getElementById(targetElement.id);
     if (!el) return;
     
     // Simple: Just apply the position and size directly
-    el.style.left = `${selectedElement.x}px`;
-    el.style.top = `${selectedElement.y}px`;
-    el.style.width = `${selectedElement.width}px`;
+    el.style.left = `${targetElement.x}px`;
+    el.style.top = `${targetElement.y}px`;
+    el.style.width = `${targetElement.width}px`;
     
     // Set height (line elements use border_width)
-    if (selectedElement.type === 'line') {
-        el.style.height = `${selectedElement.border_width || 2}px`;
+    if (targetElement.type === 'line') {
+        el.style.height = `${targetElement.border_width || 2}px`;
     } else {
-        el.style.height = `${selectedElement.height}px`;
+        el.style.height = `${targetElement.height}px`;
     }
     
     // For answer_input elements in participant view, the participant view renderer creates
     // a question-container inside the wrapper. We need to update that container's dimensions too.
-    if (selectedElement.type === 'answer_input' && selectedElement.view === 'participant' && selectedElement.parent_id) {
-        const questionContainer = document.getElementById(`question-${selectedElement.parent_id}`);
+    if (targetElement.type === 'answer_input' && targetElement.view === 'participant' && targetElement.parent_id) {
+        const questionContainer = document.getElementById(`question-${targetElement.parent_id}`);
         if (questionContainer) {
-            questionContainer.style.width = `${selectedElement.width}px`;
-            questionContainer.style.minWidth = `${selectedElement.width}px`;
-            questionContainer.style.maxWidth = `${selectedElement.width}px`;
-            questionContainer.style.height = `${selectedElement.height}px`;
-            questionContainer.style.minHeight = `${selectedElement.height}px`;
-            questionContainer.style.maxHeight = `${selectedElement.height}px`;
+            questionContainer.style.width = `${targetElement.width}px`;
+            questionContainer.style.minWidth = `${targetElement.width}px`;
+            questionContainer.style.maxWidth = `${targetElement.width}px`;
+            questionContainer.style.height = `${targetElement.height}px`;
+            questionContainer.style.minHeight = `${targetElement.height}px`;
+            questionContainer.style.maxHeight = `${targetElement.height}px`;
         }
     }
     
     // For answer_display and other elements that use min/max width/height, update those too
-    if (selectedElement.type === 'answer_display' || selectedElement.type === 'answer_input' || selectedElement.type === 'audio_control') {
-        el.style.minWidth = `${selectedElement.width}px`;
-        el.style.maxWidth = `${selectedElement.width}px`;
-        el.style.minHeight = `${selectedElement.height}px`;
-        el.style.maxHeight = `${selectedElement.height}px`;
+    if (targetElement.type === 'answer_display' || targetElement.type === 'answer_input' || targetElement.type === 'audio_control') {
+        el.style.minWidth = `${targetElement.width}px`;
+        el.style.maxWidth = `${targetElement.width}px`;
+        el.style.minHeight = `${targetElement.height}px`;
+        el.style.maxHeight = `${targetElement.height}px`;
     }
         
         // Apply rotation
-        if (selectedElement.rotation) {
-            if (selectedElement.type === 'line') {
+        if (targetElement.rotation) {
+            if (targetElement.type === 'line') {
                 el.style.transformOrigin = '0 0';
-                el.style.transform = `rotate(${selectedElement.rotation}deg)`;
+                el.style.transform = `rotate(${targetElement.rotation}deg)`;
             } else {
-                el.style.transform = `rotate(${selectedElement.rotation}deg)`;
+                el.style.transform = `rotate(${targetElement.rotation}deg)`;
                 el.style.transformOrigin = 'center center';
             }
         } else {
@@ -1969,27 +2112,27 @@ function updateElementDisplay() {
         }
         
         // Update SVG viewBox and colors for triangle, arrow, and plus if they exist
-        if (selectedElement.type === 'triangle' || selectedElement.type === 'arrow' || selectedElement.type === 'plus') {
+        if (targetElement.type === 'triangle' || targetElement.type === 'arrow' || targetElement.type === 'plus') {
             const svg = el.querySelector('svg');
             if (svg) {
-                svg.setAttribute('viewBox', `0 0 ${selectedElement.width} ${selectedElement.height}`);
+                svg.setAttribute('viewBox', `0 0 ${targetElement.width} ${targetElement.height}`);
                 
                 // For plus shape, recalculate the path data based on new dimensions
-                if (selectedElement.type === 'plus') {
-                    const plusThickness = Math.min(selectedElement.width, selectedElement.height) * 0.2;
-                    const centerX = selectedElement.width / 2;
-                    const centerY = selectedElement.height / 2;
+                if (targetElement.type === 'plus') {
+                    const plusThickness = Math.min(targetElement.width, targetElement.height) * 0.2;
+                    const centerX = targetElement.width / 2;
+                    const centerY = targetElement.height / 2;
                     const halfThickness = plusThickness / 2;
                     
                     const pathData = `
                         M ${centerX - halfThickness} 0
                         L ${centerX + halfThickness} 0
                         L ${centerX + halfThickness} ${centerY - halfThickness}
-                        L ${selectedElement.width} ${centerY - halfThickness}
-                        L ${selectedElement.width} ${centerY + halfThickness}
+                        L ${targetElement.width} ${centerY - halfThickness}
+                        L ${targetElement.width} ${centerY + halfThickness}
                         L ${centerX + halfThickness} ${centerY + halfThickness}
-                        L ${centerX + halfThickness} ${selectedElement.height}
-                        L ${centerX - halfThickness} ${selectedElement.height}
+                        L ${centerX + halfThickness} ${targetElement.height}
+                        L ${centerX - halfThickness} ${targetElement.height}
                         L ${centerX - halfThickness} ${centerY + halfThickness}
                         L 0 ${centerY + halfThickness}
                         L 0 ${centerY - halfThickness}
@@ -2006,37 +2149,43 @@ function updateElementDisplay() {
                 // Update fill and stroke colors for SVG paths
                 const paths = svg.querySelectorAll('path, polygon, rect');
                 paths.forEach(path => {
-                    if (selectedElement.fill_color) {
-                        path.setAttribute('fill', selectedElement.fill_color);
+                    if (targetElement.fill_color) {
+                        path.setAttribute('fill', targetElement.fill_color);
                     }
-                    if (selectedElement.border_color) {
-                        path.setAttribute('stroke', selectedElement.border_color);
+                    if (targetElement.border_color) {
+                        path.setAttribute('stroke', targetElement.border_color);
                     }
-                    if (selectedElement.border_width !== undefined) {
-                        path.setAttribute('stroke-width', selectedElement.border_width);
+                    if (targetElement.border_width !== undefined) {
+                        path.setAttribute('stroke-width', targetElement.border_width);
                     }
                 });
             }
         }
         
         // Update colors for rectangle and circle (CSS-based)
-        if (selectedElement.type === 'rectangle' || selectedElement.type === 'circle') {
-            if (selectedElement.fill_color) {
-                el.style.backgroundColor = selectedElement.fill_color;
+        if (targetElement.type === 'rectangle' || targetElement.type === 'circle') {
+            if (targetElement.fill_color) {
+                el.style.backgroundColor = targetElement.fill_color;
             }
-            if (selectedElement.border_color && selectedElement.border_width !== undefined) {
-                el.style.border = `${selectedElement.border_width}px solid ${selectedElement.border_color}`;
+            if (targetElement.border_color && targetElement.border_width !== undefined) {
+                el.style.border = `${targetElement.border_width}px solid ${targetElement.border_color}`;
             }
         }
         
-        // Update richtext properties - only background color and alignment
-        // Formatting (font size, font family, colors, etc.) is stored in the HTML content itself
-        if (selectedElement.type === 'richtext') {
-            if (selectedElement.background_color) {
-                el.style.backgroundColor = selectedElement.background_color;
+        // Update richtext content in place so typing does not rebuild the canvas or the editor
+        if (targetElement.type === 'richtext') {
+            const handles = Array.from(el.children).filter(child =>
+                child.classList.contains('resize-handle') || child.classList.contains('rotate-handle')
+            );
+            const html = targetElement.content || '<p>Enter your text here</p>';
+            handles.forEach(handle => handle.remove());
+            el.innerHTML = html;
+            handles.forEach(handle => el.appendChild(handle));
+            if (targetElement.background_color) {
+                el.style.backgroundColor = targetElement.background_color;
             }
-            if (selectedElement.text_align_vertical) {
-                const vAlign = selectedElement.text_align_vertical;
+            if (targetElement.text_align_vertical) {
+                const vAlign = targetElement.text_align_vertical;
                 if (vAlign === 'middle') {
                     el.style.justifyContent = 'center';
                 } else if (vAlign === 'bottom') {
@@ -2046,8 +2195,8 @@ function updateElementDisplay() {
                 }
             }
             // Horizontal alignment
-            if (selectedElement.text_align_horizontal) {
-                const hAlign = selectedElement.text_align_horizontal;
+            if (targetElement.text_align_horizontal) {
+                const hAlign = targetElement.text_align_horizontal;
                 if (hAlign === 'center') {
                     el.style.alignItems = 'center';
                 } else if (hAlign === 'right') {
@@ -2059,9 +2208,9 @@ function updateElementDisplay() {
         }
         
         // Update text element alignment
-        if (selectedElement.type === 'text') {
-            if (selectedElement.text_align_vertical) {
-                const vAlign = selectedElement.text_align_vertical;
+        if (targetElement.type === 'text') {
+            if (targetElement.text_align_vertical) {
+                const vAlign = targetElement.text_align_vertical;
                 if (vAlign === 'top') {
                     el.style.alignItems = 'flex-start';
                 } else if (vAlign === 'bottom') {
@@ -2070,8 +2219,8 @@ function updateElementDisplay() {
                     el.style.alignItems = 'center'; // middle or default
                 }
             }
-            if (selectedElement.text_align_horizontal || selectedElement.text_align) {
-                const hAlign = selectedElement.text_align_horizontal || selectedElement.text_align;
+            if (targetElement.text_align_horizontal || targetElement.text_align) {
+                const hAlign = targetElement.text_align_horizontal || targetElement.text_align;
                 if (hAlign === 'left') {
                     el.style.justifyContent = 'flex-start';
                 } else if (hAlign === 'right') {
@@ -2128,13 +2277,11 @@ function setupDisplayableAreaResize() {
     function handleResize(e) {
         if (!isResizing) return;
         
-        const settings = getCurrentViewSettings();
-        const zoom = settings.zoom || 100;
-        const scale = zoom / 100;
+        const scale = Editor.Utils.getCanvasScale();
         
-        // Account for transform scale when calculating delta
-        const deltaX = (e.clientX - startX) / scale;
-        const deltaY = (e.clientY - startY) / scale;
+        // Account for the canvas's actual rendered scale when calculating delta
+        const deltaX = (e.clientX - startX) / (scale.x || 1);
+        const deltaY = (e.clientY - startY) / (scale.y || 1);
         
         let newWidth = startWidth;
         let newHeight = startHeight;

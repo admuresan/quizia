@@ -9,7 +9,10 @@
     <div id="participant-header">
         <div id="participant-avatar"></div>
         <div id="participant-name"></div>
-        <div id="participant-score">Score: 0</div>
+        <div id="participant-standing">
+            <div id="participant-score">Score: 0</div>
+            <div id="participant-place"></div>
+        </div>
     </div>
     <div id="participant-content"></div>
 </div>
@@ -18,9 +21,16 @@
 {% block scripts %}
 <script>
     window.roomCode = '{{ room_code }}';
-    window.participantId = sessionStorage.getItem('participant_id');
+    (function() {
+        const params = new URLSearchParams(window.location.search);
+        const slot = params.get('preview_slot');
+        const key = slot ? ('preview_' + window.roomCode + '_' + slot + '_participant_id') : 'participant_id';
+        window.participantId = sessionStorage.getItem(key);
+        window.previewSlot = slot;
+    })();
 </script>
 <script src="{{ url_for('static', filename='js/url-utils.js') }}"></script>
+<script src="{{ url_for('static', filename='js/video-links.js') }}"></script>
 <script src="{{ url_for('static', filename='js/background-utils.js') }}"></script>
 <script src="{{ url_for('static', filename='js/avatar-utils.js') }}"></script>
 <script src="{{ url_for('static', filename='js/question-types/common.js') }}"></script>

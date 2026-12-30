@@ -26,13 +26,14 @@
         // Get background from new format (view_config structure)
         let bgImage = null;
         let bgColor = null;
+        let bgConfig = {};
         
         if (page && page.views && page.views[viewName] && page.views[viewName].view_config) {
             // New format: background is in views[viewName].view_config.background
             const viewConfig = page.views[viewName].view_config;
             const background = viewConfig.background || {};
             const bgType = background.type || 'color';
-            const bgConfig = background.config || {};
+            bgConfig = background.config || {};
             
             if (bgType === 'image') {
                 bgImage = bgConfig.image_url || null;
@@ -54,10 +55,10 @@
         element.style.removeProperty('background-size');
         element.style.removeProperty('background-position');
         element.style.removeProperty('background-repeat');
+        element.style.removeProperty('background-color');
 
         // Apply background image if we have a valid non-empty string
         if (bgImage !== null && bgImage !== undefined && typeof bgImage === 'string' && bgImage.trim() !== '') {
-            // Background image - stretch to fit
             let imageUrl = bgImage.startsWith('/') || bgImage.startsWith('http') 
                 ? bgImage 
                 : '/api/media/serve/' + bgImage;
@@ -65,12 +66,13 @@
             if (window.UrlUtils && window.UrlUtils.normalizeMediaUrl) {
                 imageUrl = window.UrlUtils.normalizeMediaUrl(imageUrl);
             }
-            
+
+            const display = resolveImageDisplay(bgConfig);
             element.style.setProperty('background-image', `url("${imageUrl}")`, 'important');
-            element.style.setProperty('background-size', 'cover', 'important');
-            element.style.setProperty('background-position', 'center', 'important');
-            element.style.setProperty('background-repeat', 'no-repeat', 'important');
-            // Don't set background-color when using background-image - let the image show through
+            element.style.setProperty('background-size', display.size, 'important');
+            element.style.setProperty('background-position', display.position, 'important');
+            element.style.setProperty('background-repeat', display.repeat, 'important');
+            element.style.setProperty('background-color', display.fillColor, 'important');
         } else if (bgColor !== null && bgColor !== undefined && typeof bgColor === 'string' && bgColor.trim() !== '') {
             // Background color/gradient
             // For gradients, use background-image; for solid colors, use background-color
@@ -106,13 +108,14 @@
         // Get background from new format (view_config structure)
         let bgImage = null;
         let bgColor = null;
+        let bgConfig = {};
         
         if (page && page.views && page.views[viewName] && page.views[viewName].view_config) {
             // New format: background is in views[viewName].view_config.background
             const viewConfig = page.views[viewName].view_config;
             const background = viewConfig.background || {};
             const bgType = background.type || 'color';
-            const bgConfig = background.config || {};
+            bgConfig = background.config || {};
             
             if (bgType === 'image') {
                 bgImage = bgConfig.image_url || null;
@@ -141,7 +144,8 @@
             if (window.UrlUtils && window.UrlUtils.normalizeMediaUrl) {
                 imageUrl = window.UrlUtils.normalizeMediaUrl(imageUrl);
             }
-            previewStyle = `background-image: url(${imageUrl}); background-size: cover; background-position: center;`;
+            const display = resolveImageDisplay(bgConfig);
+            previewStyle = `background-image: url(${imageUrl}); background-size: ${display.size}; background-position: ${display.position}; background-repeat: ${display.repeat}; background-color: ${display.fillColor};`;
         } else if (displayBg.includes('gradient')) {
             type = 'gradient';
             previewStyle = `background: ${displayBg};`;
@@ -159,10 +163,70 @@
         };
     }
 
+    const SIZE_ALIASES = {
+        fill: 'fill',
+        cover: 'fill',
+        fit: 'fit',
+        contain: 'fit',
+        stretch: 'stretch',
+        original: 'original',
+        auto: 'original',
+        tile: 'tile',
+        repeat: 'tile'
+    };
+
+    const SIZE_CSS = {
+        fill: { size: 'cover', repeat: 'no-repeat' },
+        fit: { size: 'contain', repeat: 'no-repeat' },
+        stretch: { size: '100% 100%', repeat: 'no-repeat' },
+        original: { size: 'auto', repeat: 'no-repeat' },
+        tile: { size: 'auto', repeat: 'repeat' }
+    };
+
+    const POSITION_CSS = {
+        'center': 'center',
+        'top': 'center top',
+        'bottom': 'center bottom',
+        'left': 'left center',
+        'right': 'right center',
+        'top left': 'left top',
+        'top right': 'right top',
+        'bottom left': 'left bottom',
+        'bottom right': 'right bottom'
+    };
+
+    function normalizeImageSize(value) {
+        const key = String(value || 'fill').trim().toLowerCase();
+        return SIZE_ALIASES[key] || 'fill';
+    }
+
+    function normalizeImagePosition(value) {
+        const key = String(value || 'center').trim().toLowerCase().replace(/\s+/g, ' ');
+        return POSITION_CSS[key] ? key : 'center';
+    }
+
+    function resolveImageDisplay(bgConfig) {
+        const config = bgConfig || {};
+        const sizeKey = normalizeImageSize(config.size || config.image_size);
+        const positionKey = normalizeImagePosition(config.position || config.image_position);
+        const css = SIZE_CSS[sizeKey] || SIZE_CSS.fill;
+        return {
+            sizeKey: sizeKey,
+            positionKey: positionKey,
+            size: css.size,
+            repeat: css.repeat,
+            position: POSITION_CSS[positionKey] || 'center',
+            fillColor: config.fill_color || '#000000'
+        };
+    }
+
     // Export functions
     window.BackgroundUtils = {
         applyBackground: applyBackground,
-        getBackgroundForDisplay: getBackgroundForDisplay
+        getBackgroundForDisplay: getBackgroundForDisplay,
+        resolveImageDisplay: resolveImageDisplay,
+        normalizeImageSize: normalizeImageSize,
+        normalizeImagePosition: normalizeImagePosition
     };
 
 })(window);

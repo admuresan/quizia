@@ -84,9 +84,9 @@
         The quiz may have ended, or the code may be incorrect. Please check with the quizmaster or try again later.
     </p>
     {% if view_type == 'participant' %}
-    <a href="/join" class="back-button">Join a Different Quiz</a>
+    <a href="{{ url_for('main.join') }}" class="back-button">Join a Different Quiz</a>
     {% else %}
-    <a href="/" class="back-button">Go to Home</a>
+    <a href="{{ url_for('main.index') }}" class="back-button">Go to Home</a>
     {% endif %}
 </div>
 {% endblock %}

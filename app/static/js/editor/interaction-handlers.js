@@ -14,6 +14,18 @@ Editor.InteractionHandlers = (function() {
     let activeDragElement = null; // { element, elementData }
     let activeRotateElement = null; // { element, elementData }
 
+    function readCanvasNumber(styleValue, fallback) {
+        const parsed = parseInt(styleValue, 10);
+        return Number.isFinite(parsed) ? parsed : (fallback || 0);
+    }
+
+    function readCanvasRotation(element, fallback) {
+        const transform = (element && element.style && element.style.transform) || '';
+        const match = transform.match(/rotate\((-?\d+(?:\.\d+)?)deg\)/);
+        if (match) return parseFloat(match[1]) || 0;
+        return fallback || 0;
+    }
+
     // Helper function to update property input values without re-rendering the whole panel
     function updatePropertiesInputs(element) {
         const xInput = document.querySelector('#properties-panel input[data-property="x"]');
@@ -43,61 +55,21 @@ Editor.InteractionHandlers = (function() {
     let resizeStartState = null;
     let rotateStartState = null;
 
-    // Helper function to convert viewport mouse coordinates to canvas coordinates
-    // Returns absolute pixel values from top-left corner of canvas (0,0 = top-left)
-    // Accounts for zoom and canvas container position
+    // Convert viewport mouse coordinates to canvas coordinates using the
+    // canvas's actual rendered scale, so drag/resize stay locked to the pointer.
     function getCanvasCoordinates(clientX, clientY) {
+        if (Editor.Utils && Editor.Utils.getCanvasCoordinates) {
+            return Editor.Utils.getCanvasCoordinates(clientX, clientY);
+        }
         const displayableArea = document.getElementById('displayable-area');
         if (!displayableArea) return { x: clientX, y: clientY };
-        
-        // Get zoom factor and canvas dimensions from view settings
-        let zoom = 100;
-        let canvasWidth = 1920;
-        let canvasHeight = 1080;
-        if (getCurrentViewSettings) {
-            const settings = getCurrentViewSettings();
-            if (settings) {
-                zoom = settings.zoom || 100;
-                canvasWidth = settings.canvas_width || 1920;
-                canvasHeight = settings.canvas_height || 1080;
-            }
-        }
-        const zoomFactor = zoom / 100;
-        
-        // Get the displayable-area's bounding rect
-        // This already accounts for the parent's transform, so it's in the transformed coordinate space
         const areaRect = displayableArea.getBoundingClientRect();
-        
-        // Calculate mouse position relative to the displayable-area's top-left corner
-        // This is in the transformed (viewport) coordinate space
-        const mouseXRelativeToArea = clientX - areaRect.left;
-        const mouseYRelativeToArea = clientY - areaRect.top;
-        
-        // The displayable-area's bounding rect is scaled, but we need to convert to the original canvas space
-        // Since the transform origin is center, the top-left of the visible area doesn't map to (0,0)
-        // We need to find where (0,0) would be in the visible area
-        
-        // The visible area's center corresponds to the canvas center
-        const visibleCenterX = areaRect.width / 2;
-        const visibleCenterY = areaRect.height / 2;
-        
-        // Mouse position relative to visible center (in viewport pixels)
-        const mouseXFromVisibleCenter = mouseXRelativeToArea - visibleCenterX;
-        const mouseYFromVisibleCenter = mouseYRelativeToArea - visibleCenterY;
-        
-        // Convert to canvas coordinates by dividing by zoom factor
-        const canvasXFromCenter = mouseXFromVisibleCenter / zoomFactor;
-        const canvasYFromCenter = mouseYFromVisibleCenter / zoomFactor;
-        
-        // Canvas center in canvas coordinates
-        const canvasCenterX = canvasWidth / 2;
-        const canvasCenterY = canvasHeight / 2;
-        
-        // Add canvas center to get absolute canvas coordinates
-        const x = canvasCenterX + canvasXFromCenter;
-        const y = canvasCenterY + canvasYFromCenter;
-        
-        return { x, y };
+        const scaleX = areaRect.width / (displayableArea.offsetWidth || areaRect.width || 1);
+        const scaleY = areaRect.height / (displayableArea.offsetHeight || areaRect.height || 1);
+        return {
+            x: (clientX - areaRect.left) / (scaleX || 1),
+            y: (clientY - areaRect.top) / (scaleY || 1)
+        };
     }
 
     function makeDraggable(element, elementData) {
@@ -236,10 +208,13 @@ Editor.InteractionHandlers = (function() {
             // Store initial mouse position in viewport coordinates
             startClientX = e.clientX;
             startClientY = e.clientY;
-            // Read initial position from elementData (source of truth) rather than style
-            // This ensures we start from the correct position even if style is stale
-            startLeft = elementData.x || parseInt(element.style.left) || 0;
-            startTop = elementData.y || parseInt(element.style.top) || 0;
+            // Start from the position currently shown on the canvas. The canvas
+            // handler can still hold the position from the last render, while the
+            // properties panel has already moved the element.
+            startLeft = readCanvasNumber(element.style.left, elementData.x);
+            startTop = readCanvasNumber(element.style.top, elementData.y);
+            elementData.x = startLeft;
+            elementData.y = startTop;
             
             // Calculate offset from mouse click to element's top-left corner in canvas coordinates
             const clickCanvasCoords = getCanvasCoordinates(e.clientX, e.clientY);
@@ -503,11 +478,15 @@ Editor.InteractionHandlers = (function() {
                 // Store initial mouse position in viewport coordinates
                 startClientX = e.clientX;
                 startClientY = e.clientY;
-                // Read initial values from elementData (source of truth) to ensure accuracy
-                startWidth = elementData.width || parseInt(element.style.width) || 100;
-                startHeight = elementData.height || parseInt(element.style.height) || 100;
-                startLeft = elementData.x || parseInt(element.style.left) || 0;
-                startTop = elementData.y || parseInt(element.style.top) || 0;
+                // Start from the size and position currently shown on the canvas.
+                startWidth = readCanvasNumber(element.style.width, elementData.width) || 100;
+                startHeight = readCanvasNumber(element.style.height, elementData.height) || 100;
+                startLeft = readCanvasNumber(element.style.left, elementData.x);
+                startTop = readCanvasNumber(element.style.top, elementData.y);
+                elementData.width = startWidth;
+                elementData.height = startHeight;
+                elementData.x = startLeft;
+                elementData.y = startTop;
                 
                 document.addEventListener('mousemove', handleMouseMove);
                 document.addEventListener('mouseup', handleMouseUp);
@@ -610,6 +589,8 @@ Editor.InteractionHandlers = (function() {
             }
             
             activeRotateElement = { element, elementData };
+            startRotation = readCanvasRotation(element, elementData.rotation);
+            elementData.rotation = startRotation;
             const rect = element.getBoundingClientRect();
             const centerX = rect.left + rect.width / 2;
             const centerY = rect.top + rect.height / 2;

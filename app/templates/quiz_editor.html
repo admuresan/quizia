@@ -11,11 +11,13 @@
         <div class="editor-actions">
             <span id="save-status" style="margin-right: 1rem; font-size: 0.9rem;">Saved</span>
             <button id="save-btn" class="btn">Save</button>
+            <button id="preview-btn" class="btn">Preview</button>
             <button id="back-btn" class="btn">Back</button>
             <button id="logout-btn" class="btn" style="background-color: #dc3545; color: white; margin-left: 0.5rem;">Logout</button>
         </div>
     </div>
     <div class="editor-main">
+        <button type="button" id="mobile-sidebar-toggle" class="mobile-sidebar-toggle" aria-label="Open navigation" aria-expanded="false">›</button>
         <div class="editor-sidebar">
             <div class="sidebar-header">
                 <div id="sidebar-zoom-controls"></div>
@@ -59,6 +61,7 @@
                     <button id="add-page-btn" class="btn btn-small">Add Page</button>
                     <button id="add-status-page-btn" class="btn btn-small">Add Status Page</button>
                     <button id="add-results-page-btn" class="btn btn-small">Add Results Page</button>
+                    <button id="copy-page-from-quiz-btn" class="btn btn-small">Copy Page from Other Quiz</button>
                 </div>
             </div>
         </div>
@@ -85,6 +88,7 @@
         </div>
         <div class="properties-resize-handle"></div>
         <div class="editor-properties">
+            <button type="button" id="mobile-properties-close" class="mobile-properties-close" aria-label="Close properties">×</button>
             <h3>Properties</h3>
             <div id="properties-panel"></div>
         </div>
@@ -103,8 +107,15 @@
             <button class="modal-tab" data-tab="audio">Audio</button>
             <button class="modal-tab" data-tab="video">Video</button>
         </div>
-        <div class="modal-search" style="padding: 1rem; border-bottom: 1px solid #ddd;">
-            <input type="text" id="media-search-input" placeholder="Search media files..." style="width: 100%; padding: 0.5rem; border: 1px solid #ddd; border-radius: 4px; font-size: 0.9rem;">
+        <div class="modal-search media-toolbar">
+            <input type="text" id="media-search-input" placeholder="Search media files...">
+            <label class="media-group-label" for="media-group-by">Group by
+                <select id="media-group-by">
+                    <option value="quiz">Quiz referenced in</option>
+                    <option value="alpha">Alphabetical</option>
+                    <option value="date">Date</option>
+                </select>
+            </label>
         </div>
         <div class="modal-body">
             <div id="media-tab-images" class="modal-tab-content active">
@@ -116,7 +127,11 @@
                     <h3>Public Media</h3>
                     <div id="public-images-list" class="media-list"></div>
                 </div>
-                <button class="btn btn-primary" id="upload-image-btn">Upload Image</button>
+                <div class="media-upload-actions">
+                    <button class="btn btn-primary" id="upload-image-btn">Upload Image</button>
+                    <button class="btn btn-secondary" id="upload-image-url-btn" type="button">Add from URL</button>
+                    <button class="btn btn-secondary" id="paste-image-btn" type="button">Paste Image</button>
+                </div>
                 <input type="file" id="upload-image-file" accept="image/*" style="display: none;" multiple>
             </div>
             <div id="media-tab-audio" class="modal-tab-content">
@@ -140,8 +155,120 @@
                     <h3>Public Media</h3>
                     <div id="public-video-list" class="media-list"></div>
                 </div>
-                <button class="btn btn-primary" id="upload-video-btn">Upload Video</button>
+                <div class="media-upload-actions">
+                    <button class="btn btn-primary" id="upload-video-btn">Upload Video</button>
+                    <button class="btn btn-secondary" id="upload-video-url-btn" type="button">Add from URL</button>
+                </div>
                 <input type="file" id="upload-video-file" accept="video/*" style="display: none;" multiple>
+            </div>
+        </div>
+    </div>
+</div>
+
+<!-- Add Image from URL Modal -->
+<div id="image-url-modal" class="modal image-url-modal" style="display: none;">
+    <div class="modal-content image-url-modal-content">
+        <div class="modal-header">
+            <h2>Add Image from URL</h2>
+            <button class="modal-close" id="image-url-modal-close" type="button">&times;</button>
+        </div>
+        <div class="image-url-modal-body">
+            <label for="image-url-input">Image URL</label>
+            <input type="url" id="image-url-input" placeholder="Paste an image URL">
+            <div id="image-url-preview" class="image-url-preview">
+                <p id="image-url-preview-status" class="image-url-preview-status">Paste a URL to preview the image.</p>
+                <img id="image-url-preview-img" alt="Image preview" style="display: none;">
+            </div>
+            <label for="image-url-save-name">Save name (optional)</label>
+            <input type="text" id="image-url-save-name" placeholder="Leave blank to use the original file name">
+        </div>
+        <div class="image-url-modal-actions">
+            <button class="btn btn-secondary" id="image-url-cancel-btn" type="button">Cancel</button>
+            <button class="btn btn-primary" id="image-url-save-btn" type="button" disabled>Save</button>
+        </div>
+    </div>
+</div>
+
+<!-- Paste Image Modal -->
+<div id="image-paste-modal" class="modal image-url-modal" style="display: none;">
+    <div class="modal-content image-url-modal-content">
+        <div class="modal-header">
+            <h2>Paste Image</h2>
+            <button class="modal-close" id="image-paste-modal-close" type="button">&times;</button>
+        </div>
+        <div class="image-url-modal-body">
+            <div id="image-paste-preview" class="image-url-preview image-paste-preview" tabindex="0">
+                <p id="image-paste-preview-status" class="image-url-preview-status">Paste an image from the clipboard.</p>
+                <img id="image-paste-preview-img" alt="Pasted image preview" style="display: none;">
+            </div>
+            <label for="image-paste-save-name">Save name</label>
+            <input type="text" id="image-paste-save-name" placeholder="Enter a name for this image">
+        </div>
+        <div class="image-url-modal-actions">
+            <button class="btn btn-secondary" id="image-paste-cancel-btn" type="button">Cancel</button>
+            <button class="btn btn-primary" id="image-paste-save-btn" type="button" disabled>Save</button>
+        </div>
+    </div>
+</div>
+
+<!-- Add Video from URL Modal -->
+<div id="video-url-modal" class="modal image-url-modal" style="display: none;">
+    <div class="modal-content image-url-modal-content">
+        <div class="modal-header">
+            <h2>Add Video from URL</h2>
+            <button class="modal-close" id="video-url-modal-close" type="button">&times;</button>
+        </div>
+        <div class="image-url-modal-body">
+            <label for="video-url-input">Video URL</label>
+            <input type="url" id="video-url-input" placeholder="Paste a video or YouTube URL">
+            <div id="video-url-preview" class="image-url-preview">
+                <p id="video-url-preview-status" class="image-url-preview-status">Paste a URL to preview the video.</p>
+            </div>
+            <label for="video-url-save-name">Save name (optional)</label>
+            <input type="text" id="video-url-save-name" placeholder="Leave blank to use the video URL">
+        </div>
+        <div class="image-url-modal-actions">
+            <button class="btn btn-secondary" id="video-url-cancel-btn" type="button">Cancel</button>
+            <button class="btn btn-primary" id="video-url-save-btn" type="button" disabled>Save</button>
+        </div>
+    </div>
+</div>
+
+<!-- Copy Page from Other Quiz Modal -->
+<div id="copy-page-modal" class="modal" style="display: none;">
+    <div class="modal-content copy-page-modal-content">
+        <div class="modal-header">
+            <h2>Copy Page from Other Quiz</h2>
+            <button class="modal-close" id="copy-page-modal-close" type="button">&times;</button>
+        </div>
+        <div class="copy-page-modal-body">
+            <div class="copy-page-quiz-column">
+                <label class="copy-page-column-label" for="copy-page-quiz-search">Quiz</label>
+                <input type="text" id="copy-page-quiz-search" placeholder="Search quizzes...">
+                <div id="copy-page-quiz-list" class="copy-page-scroll-list"></div>
+            </div>
+            <div class="copy-page-pages-column">
+                <div class="copy-page-column-label">Pages</div>
+                <div id="copy-page-page-list" class="copy-page-scroll-list"></div>
+            </div>
+            <div class="copy-page-preview-column">
+                <div class="copy-page-preview-header">
+                    <div class="copy-page-column-label">Preview</div>
+                    <div class="copy-page-view-tabs">
+                        <button type="button" class="copy-page-view-tab active" data-view="display">Display</button>
+                        <button type="button" class="copy-page-view-tab" data-view="participant">Participant</button>
+                        <button type="button" class="copy-page-view-tab" data-view="control">Control</button>
+                    </div>
+                </div>
+                <div id="copy-page-preview-stage" class="copy-page-preview-stage"></div>
+                <div id="copy-page-preview-empty" class="copy-page-preview-empty">Select a quiz and page to preview it.</div>
+            </div>
+        </div>
+        <div class="copy-page-modal-footer">
+            <div id="copy-page-status" class="copy-page-status"></div>
+            <div class="copy-page-modal-actions">
+                <button type="button" class="btn" id="copy-page-cancel-btn">Cancel</button>
+                <button type="button" class="btn btn-primary" id="copy-page-confirm-btn" disabled>Copy Page</button>
             </div>
         </div>
     </div>
@@ -167,6 +294,7 @@
 <script src="{{ url_for('static', filename='js/question-types/image_click/participant_view.js') }}"></script>
 <!-- Background utilities (shared between editor and runtime) -->
 <script src="{{ url_for('static', filename='js/background-utils.js') }}"></script>
+<script src="{{ url_for('static', filename='js/runtime-element-renderer.js') }}"></script>
 <!-- Element type definitions -->
 <script src="{{ url_for('static', filename='js/element-types.js') }}"></script>
 <!-- Editor modules -->
@@ -175,12 +303,19 @@
 <script src="{{ url_for('static', filename='js/editor/quiz-storage.js') }}"></script>
 <script src="{{ url_for('static', filename='js/editor/page-manager.js') }}"></script>
 <script src="{{ url_for('static', filename='js/editor/element-creator.js') }}"></script>
+<script src="{{ url_for('static', filename='js/url-utils.js') }}"></script>
+<script src="{{ url_for('static', filename='js/video-links.js') }}"></script>
+<script src="{{ url_for('static', filename='js/media-group.js') }}"></script>
+<script src="{{ url_for('static', filename='js/image-url-modal.js') }}"></script>
+<script src="{{ url_for('static', filename='js/image-paste-modal.js') }}"></script>
+<script src="{{ url_for('static', filename='js/video-url-modal.js') }}"></script>
 <script src="{{ url_for('static', filename='js/editor/media-modal.js') }}"></script>
 <script src="{{ url_for('static', filename='js/editor/color-picker.js') }}"></script>
 <script src="{{ url_for('static', filename='js/editor/background-modal.js') }}"></script>
 <script src="{{ url_for('static', filename='js/editor/interaction-handlers.js') }}"></script>
 <script src="{{ url_for('static', filename='js/editor/context-menu.js') }}"></script>
 <script src="{{ url_for('static', filename='js/editor/copy-paste.js') }}"></script>
+<script src="{{ url_for('static', filename='js/editor/copy-page-modal.js') }}"></script>
 <script src="{{ url_for('static', filename='js/editor/appearance-control-renderer.js') }}"></script>
 <script src="{{ url_for('static', filename='js/editor/element-renderer.js') }}"></script>
 <!-- Editor modules -->
@@ -198,5 +333,6 @@
 <script src="{{ url_for('static', filename='js/editor/properties/media-properties.js') }}"></script>
 <!-- Main editor file -->
 <script src="{{ url_for('static', filename='js/editor.js') }}"></script>
+<script src="{{ url_for('static', filename='js/editor/mobile-layout.js') }}"></script>
 {% endblock %}
 

@@ -19,7 +19,7 @@ bp = Blueprint('auth', __name__, url_prefix='/api/auth')
 @bp.route('/request', methods=['POST'])
 def request_account():
     """Request to create an account."""
-    data = request.json
+    data = request.get_json(silent=True) or {}
     username = data.get('username')
     password = data.get('password')
     
@@ -35,7 +35,7 @@ def request_account():
 @bp.route('/login', methods=['POST'])
 def login_route():
     """Login as quizmaster."""
-    data = request.json
+    data = request.get_json(silent=True) or {}
     username = data.get('username')
     password = data.get('password')
 
@@ -87,7 +87,7 @@ def approve_request():
     if not session.get('is_quizmaster'):
         return jsonify({'error': 'Unauthorized'}), 401
     
-    data = request.json
+    data = request.get_json(silent=True) or {}
     request_id = data.get('request_id')
     
     result = approve_account_request(request_id)
@@ -102,7 +102,7 @@ def reject_request():
     if not session.get('is_quizmaster'):
         return jsonify({'error': 'Unauthorized'}), 401
     
-    data = request.json
+    data = request.get_json(silent=True) or {}
     request_id = data.get('request_id')
     
     result = reject_account_request(request_id)
@@ -117,7 +117,7 @@ def create_account():
     if not session.get('is_quizmaster'):
         return jsonify({'error': 'Unauthorized'}), 401
     
-    data = request.json
+    data = request.get_json(silent=True) or {}
     username = data.get('username')
     password = data.get('password')
     

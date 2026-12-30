@@ -46,7 +46,7 @@ QuestionTypes.ImageClick.ControlView = (function() {
         
         // Toggle button in top right corner
         const toggleContainer = document.createElement('div');
-        toggleContainer.style.cssText = 'display: flex; align-items: center; gap: 0.5rem;';
+        toggleContainer.style.cssText = 'display: flex; align-items: center; gap: 0.5rem; flex-wrap: wrap; justify-content: flex-end;';
         
         const toggleLabel = document.createElement('label');
         toggleLabel.textContent = 'Show on Display';
@@ -56,11 +56,23 @@ QuestionTypes.ImageClick.ControlView = (function() {
         toggleSwitch.type = 'checkbox';
         toggleSwitch.className = 'answer-display-toggle';
         toggleSwitch.dataset.questionId = questionId;
-        toggleSwitch.checked = false; // Default off
+        toggleSwitch.checked = !!(window.isAnswerOverlayVisible && window.isAnswerOverlayVisible(questionId));
         
         toggleLabel.htmlFor = toggleSwitch.id = `toggle-${questionId}`;
         toggleContainer.appendChild(toggleLabel);
         toggleContainer.appendChild(toggleSwitch);
+
+        const defaultShowOnMainImage = !!(question && question.question_config && question.question_config.show_on_main_image);
+        const mainImageLabel = document.createElement('label');
+        mainImageLabel.textContent = 'Show on main image';
+        mainImageLabel.style.cssText = 'font-size: 0.85rem; color: #666; cursor: pointer;';
+        const mainImageSwitch = document.createElement('input');
+        mainImageSwitch.type = 'checkbox';
+        mainImageSwitch.className = 'show-on-main-image-toggle';
+        mainImageSwitch.dataset.questionId = questionId;
+        mainImageLabel.htmlFor = mainImageSwitch.id = `show-on-main-image-${questionId}`;
+        toggleContainer.appendChild(mainImageLabel);
+        toggleContainer.appendChild(mainImageSwitch);
         titleHeader.appendChild(toggleContainer);
         
         // Initialize answer visibility state if not exists
@@ -72,22 +84,38 @@ QuestionTypes.ImageClick.ControlView = (function() {
             const allParticipantIds = Object.keys(participants || {});
             window.answerVisibility[questionId] = {
                 visibleParticipants: new Set(allParticipantIds),
-                controlAnswerVisible: false
+                controlAnswerVisible: false,
+                showOnMainImage: defaultShowOnMainImage
             };
+        } else if (window.answerVisibility[questionId].showOnMainImage === undefined) {
+            window.answerVisibility[questionId].showOnMainImage = defaultShowOnMainImage;
         }
+        mainImageSwitch.checked = !!window.answerVisibility[questionId].showOnMainImage;
+
+        const currentAnswerVisibility = () => {
+            const visibility = window.answerVisibility[questionId] || {
+                visibleParticipants: new Set(Object.keys(participants || {})),
+                controlAnswerVisible: false,
+                showOnMainImage: defaultShowOnMainImage
+            };
+            return {
+                visibleParticipantIds: Array.from(visibility.visibleParticipants || []),
+                controlAnswerVisible: !!visibility.controlAnswerVisible,
+                showOnMainImage: !!visibility.showOnMainImage
+            };
+        };
         
         // Helper function to update display if it's currently showing
         const updateDisplayIfVisible = () => {
             if (!window.socket) {
                 return;
             }
-            // Only update if the toggle switch is checked (display is showing)
-            if (toggleSwitch.checked) {
-                const visibility = window.answerVisibility[questionId] || {
-                    visibleParticipants: new Set(Object.keys(participants || {})),
-                    controlAnswerVisible: false
-                };
-                
+            // Only update if answers are currently showing on the display
+            if (toggleSwitch.checked || (window.isAnswerOverlayVisible && window.isAnswerOverlayVisible(questionId))) {
+                const answerVisibility = currentAnswerVisibility();
+                if (window.noteAnswerOverlayToggle) {
+                    window.noteAnswerOverlayToggle(questionId, true, answerVisibility);
+                }
                 window.socket.emit('quizmaster_toggle_answer_display', {
                     room_code: window.roomCode,
                     question_id: questionId,
@@ -97,10 +125,7 @@ QuestionTypes.ImageClick.ControlView = (function() {
                     questionTitle: questionTitle,
                     answerType: 'image_click',
                     imageSrc: imageSrc,
-                    answerVisibility: {
-                        visibleParticipantIds: Array.from(visibility.visibleParticipants),
-                        controlAnswerVisible: visibility.controlAnswerVisible
-                    },
+                    answerVisibility: answerVisibility,
                     correctAnswer: correctAnswer
                 });
             }
@@ -112,12 +137,10 @@ QuestionTypes.ImageClick.ControlView = (function() {
                 console.error('Socket not available');
                 return;
             }
-            // Get current visibility state
-            const visibility = window.answerVisibility[questionId] || {
-                visibleParticipants: new Set(Object.keys(participants || {})),
-                controlAnswerVisible: false
-            };
-            
+            const answerVisibility = currentAnswerVisibility();
+            if (window.noteAnswerOverlayToggle) {
+                window.noteAnswerOverlayToggle(questionId, toggleSwitch.checked, answerVisibility);
+            }
             window.socket.emit('quizmaster_toggle_answer_display', {
                 room_code: window.roomCode,
                 question_id: questionId,
@@ -127,12 +150,22 @@ QuestionTypes.ImageClick.ControlView = (function() {
                 questionTitle: questionTitle,
                 answerType: 'image_click',
                 imageSrc: imageSrc,
-                answerVisibility: {
-                    visibleParticipantIds: Array.from(visibility.visibleParticipants),
-                    controlAnswerVisible: visibility.controlAnswerVisible
-                },
+                answerVisibility: answerVisibility,
                 correctAnswer: correctAnswer
             });
+        });
+
+        mainImageSwitch.addEventListener('change', () => {
+            if (!window.answerVisibility[questionId]) {
+                window.answerVisibility[questionId] = {
+                    visibleParticipants: new Set(Object.keys(participants || {})),
+                    controlAnswerVisible: false,
+                    showOnMainImage: mainImageSwitch.checked
+                };
+            } else {
+                window.answerVisibility[questionId].showOnMainImage = mainImageSwitch.checked;
+            }
+            updateDisplayIfVisible();
         });
         
         container.appendChild(titleHeader);
@@ -362,6 +395,9 @@ QuestionTypes.ImageClick.ControlView = (function() {
                         correctToggle.style.color = '#999';
                         correctToggle.style.opacity = '0.4';
                     }
+                    if (onMarkAnswer) {
+                        onMarkAnswer(participantId, questionId, correctCheck.checked, parseInt(bonusInput.value, 10) || 0);
+                    }
                 };
                 
                 correctToggle.addEventListener('click', toggleCorrect);
@@ -394,24 +430,22 @@ QuestionTypes.ImageClick.ControlView = (function() {
                 if (!answerData) {
                     bonusInput.style.opacity = '0.5';
                 }
+                const syncBonus = (debounce) => {
+                    if (!answerData || !onMarkAnswer) return;
+                    onMarkAnswer(
+                        participantId,
+                        questionId,
+                        correctCheck.checked,
+                        parseInt(bonusInput.value, 10) || 0,
+                        { debounce: !!debounce }
+                    );
+                };
+                bonusInput.addEventListener('input', () => syncBonus(true));
+                bonusInput.addEventListener('change', () => syncBonus(false));
+                bonusInput.addEventListener('blur', () => syncBonus(false));
                 bonusContainer.appendChild(bonusInput);
                 
                 legendRow.appendChild(bonusContainer);
-                
-                // Save button with floppy icon
-                if (onMarkAnswer && answerData) {
-                    const saveBtn = document.createElement('button');
-                    saveBtn.textContent = '💾';
-                    saveBtn.className = 'save-answer-btn';
-                    saveBtn.dataset.participantId = participantId;
-                    saveBtn.dataset.questionId = questionId;
-                    saveBtn.style.cssText = 'padding: 0.1rem 0.4rem; background: #2196F3; color: white; border: none; border-radius: 3px; cursor: pointer; font-size: 0.9rem; font-weight: 500; flex-shrink: 0; display: flex; align-items: center; justify-content: center;';
-                    saveBtn.title = 'Save';
-                    saveBtn.onclick = () => {
-                        onMarkAnswer(participantId, questionId, correctCheck.checked, parseInt(bonusInput.value) || 0);
-                    };
-                    legendRow.appendChild(saveBtn);
-                }
                 
                 legend.appendChild(legendRow);
             });

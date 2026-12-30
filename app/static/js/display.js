@@ -8,6 +8,54 @@ let quiz = null;
 let participants = {};
 let scores = {}; // Store scores from room file
 let scaleContent = true; // Track if we should scale content to fit window
+let lastVersion = -1;
+let pendingOverlay = null;
+let displayRenderId = 0;
+let appearanceTimers = [];
+let appearanceObservers = [];
+let lastRenderedPage = -1;
+let lastRenderedVersion = -1;
+let lastRenderedElementKey = '';
+let lastOverlayVisible = false;
+
+function clearAppearanceWatchers() {
+    appearanceTimers.forEach(function (timerId) {
+        clearTimeout(timerId);
+    });
+    appearanceTimers = [];
+    appearanceObservers.forEach(function (observer) {
+        try { observer.disconnect(); } catch (e) {}
+    });
+    appearanceObservers = [];
+}
+
+function scheduleAppearance(callback, delay) {
+    const renderId = displayRenderId;
+    const timerId = setTimeout(function () {
+        if (renderId !== displayRenderId) return;
+        callback();
+    }, delay);
+    appearanceTimers.push(timerId);
+    return timerId;
+}
+
+function watchAppearance(target, callback) {
+    const renderId = displayRenderId;
+    const observer = new MutationObserver(function (mutations) {
+        if (renderId !== displayRenderId) return;
+        callback(mutations);
+    });
+    observer.observe(target, { attributes: true, attributeFilter: ['style'] });
+    appearanceObservers.push(observer);
+    return observer;
+}
+
+function revealQuestionIfNeeded(element) {
+    if (element && element.is_question) {
+        notifyQuestionVisible(element.id);
+        triggerStopwatchStart(element.id, 'on_appear');
+    }
+}
 
 // Avatar utilities are now in avatar-utils.js (getAvatarEmoji function)
 
@@ -31,6 +79,9 @@ document.addEventListener('DOMContentLoaded', () => {
             silentAudio.volume = 0.01;
             silentAudio.play().then(() => {
                 audioEnabled = true;
+                if (window.MediaPlayer && window.MediaPlayer.unlock) {
+                    window.MediaPlayer.unlock();
+                }
                 console.log('[Display] Audio playback enabled');
                 silentAudio.pause();
                 silentAudio.remove();
@@ -65,7 +116,7 @@ document.addEventListener('DOMContentLoaded', () => {
 
     socket.on('connect', () => {
         console.log('[Display] Socket connected via', socket.io.engine.transport.name);
-        socket.emit('display_join', { room_code: currentRoomCode });
+        socket.emit('display_join', { room_code: currentRoomCode, snapshot: !!window.displaySnapshot });
     });
 
     socket.on('disconnect', (reason) => {
@@ -85,6 +136,7 @@ document.addEventListener('DOMContentLoaded', () => {
         } else if (data.page_index !== undefined) {
             currentPageIndex = data.page_index;
         }
+        window.currentDisplayPageIndex = currentPageIndex;
         // Update participants and scores if provided
         if (data.participants) {
             participants = data.participants;
@@ -92,9 +144,33 @@ document.addEventListener('DOMContentLoaded', () => {
         if (data.scores) {
             scores = data.scores;
         }
-        // Single render call
-        if (data.page) {
+        if (data.version !== undefined) {
+            lastVersion = data.version;
+        }
+        pendingOverlay = data.answer_overlay || null;
+        lastOverlayVisible = !!(pendingOverlay && pendingOverlay.visible);
+        const incomingElementKey = Object.keys((data.page && data.page.elements) || {}).sort().join('|');
+        const alreadyRendered = document.getElementById('display-content')
+            && document.getElementById('display-content').getAttribute('data-rendered') === 'true';
+        const sameRender = data.page
+            && currentPageIndex === lastRenderedPage
+            && incomingElementKey === lastRenderedElementKey
+            && alreadyRendered
+            && !data.force_render;
+        if (data.page && !sameRender) {
             renderPage(currentPageIndex, data.page);
+            lastRenderedPage = currentPageIndex;
+            lastRenderedElementKey = incomingElementKey;
+            if (data.version !== undefined) {
+                lastRenderedVersion = data.version;
+            }
+        } else if (data.version !== undefined) {
+            lastRenderedVersion = data.version;
+        }
+        if (pendingOverlay && pendingOverlay.visible) {
+            handleAnswerDisplayToggle(pendingOverlay);
+        } else {
+            handleAnswerDisplayToggle({ visible: false });
         }
     }
 
@@ -124,6 +200,11 @@ document.addEventListener('DOMContentLoaded', () => {
                             // Check if this is a stopwatch question that should start on appear
                             triggerStopwatchStart(elementId, 'on_appear');
                         }
+                        const mediaStartMethod = ((elementProps.media_config || {}).start_method) || 'control';
+                        if (!window.displaySnapshot && mediaStartMethod === 'on_load'
+                            && window.MediaControlManager && window.MediaControlManager.hasPlayControls(elementProps)) {
+                            window.MediaControlManager.handleAutomaticPlayback(elementId, elementProps, Date.now());
+                        }
                     }
                 });
             }
@@ -136,16 +217,67 @@ document.addEventListener('DOMContentLoaded', () => {
 
     socket.on('participant_joined', (data) => {
         participants[data.participant_id] = data;
+        if (currentPage && currentPage.page_type === 'status_page') {
+            updateStatusPage(scores);
+        }
     });
 
     socket.on('score_updated', (data) => {
         if (data.scores) {
             scores = data.scores;
         }
+        if (data.participants) {
+            participants = data.participants;
+        }
+        if (data.version !== undefined) {
+            lastVersion = data.version;
+        }
         if (currentPage && currentPage.page_type === 'status_page') {
             updateStatusPage(scores);
         }
     });
+
+    function pollRoomState() {
+        const url = (window.APP_BASE_PATH || '') + '/api/rooms/' + encodeURIComponent(currentRoomCode) + '/state';
+        fetch(url, { cache: 'no-store' })
+            .then(function (res) {
+                if (res.status === 404) {
+                    showQuizNotRunning();
+                    return null;
+                }
+                return res.ok ? res.json() : null;
+            })
+            .then(function (data) {
+                if (!data) return;
+                if (data.version === lastVersion && lastVersion >= 0) return;
+                lastVersion = data.version;
+                if (data.scores) scores = data.scores;
+                if (data.participants) participants = data.participants;
+                const overlayVisible = !!(data.answer_overlay && data.answer_overlay.visible);
+                if (data.current_page !== undefined && data.current_page !== currentPageIndex) {
+                    socket.emit('display_join', { room_code: currentRoomCode, snapshot: !!window.displaySnapshot });
+                    return;
+                }
+                if (overlayVisible !== lastOverlayVisible || overlayVisible) {
+                    socket.emit('display_join', { room_code: currentRoomCode, snapshot: !!window.displaySnapshot });
+                    return;
+                }
+                if (data.visibility) {
+                    Object.keys(data.visibility).forEach(function (elementId) {
+                        const el = document.getElementById(elementId);
+                        if (!el) return;
+                        el.style.display = data.visibility[elementId] ? 'block' : 'none';
+                    });
+                }
+                if (currentPage && currentPage.page_type === 'status_page') {
+                    updateStatusPage(scores);
+                }
+            })
+            .catch(function (err) {
+                console.warn('[Display] State poll error:', err);
+            });
+    }
+    setInterval(pollRoomState, 2500);
 
     socket.on('final_scores_finalized', (data) => {
         if (data.scores) {
@@ -169,7 +301,7 @@ document.addEventListener('DOMContentLoaded', () => {
 
     socket.on('error', (data) => {
         console.error('Socket error:', data);
-        if (data.message) {
+        if (data && data.message) {
             // If it's a "not running" error, show the error page
             if (data.message.includes('not running') || data.message.includes('not found')) {
                 showQuizNotRunning();
@@ -191,6 +323,7 @@ document.addEventListener('DOMContentLoaded', () => {
 
 // Helper function to notify server when a question becomes visible
 function notifyQuestionVisible(elementId) {
+    if (window.displaySnapshot) return;
     if (socket && window.roomCode && elementId) {
         socket.emit('question_visible', {
             room_code: window.roomCode,
@@ -202,6 +335,7 @@ function notifyQuestionVisible(elementId) {
 // Helper function to check and trigger stopwatch start for questions
 function triggerStopwatchStart(elementId, triggerType) {
     // triggerType: 'on_appear', 'on_play', 'on_end'
+    if (window.displaySnapshot) return;
     if (!socket || !window.roomCode || !quiz || !quiz.pages) return;
     
     // Find the question element
@@ -231,6 +365,7 @@ function triggerStopwatchStart(elementId, triggerType) {
         });
     }
 }
+window.triggerStopwatchStart = triggerStopwatchStart;
 
 // Function to calculate and apply scaling to fit content in viewport
 function applyScalingToFit(container, canvasWidth, canvasHeight) {
@@ -296,6 +431,18 @@ function renderPage(pageIndex, page) {
 
     currentPage = page;
     scaleContent = true; // Enable scaling when quiz is running
+    displayRenderId += 1;
+    clearAppearanceWatchers();
+    if (window.MediaControlManager && window.MediaControlManager.cancelAutomaticPlayback) {
+        window.MediaControlManager.cancelAutomaticPlayback();
+    }
+    if (window.MediaPlayer && window.MediaPlayer.stopAll) {
+        window.MediaPlayer.stopAll();
+    }
+    if (window.CounterManager && window.CounterManager.stopAllCounters) {
+        window.CounterManager.stopAllCounters();
+    }
+    container.removeAttribute('data-rendered');
 
     // Handle special page types
     const pageType = page.page_type;
@@ -309,6 +456,7 @@ function renderPage(pageIndex, page) {
             canvasHeight = page.views.display.view_config.size.height || 1080;
         }
         applyScalingToFit(container, canvasWidth, canvasHeight);
+        container.setAttribute('data-rendered', 'true');
         return;
     }
 
@@ -322,6 +470,7 @@ function renderPage(pageIndex, page) {
             canvasHeight = page.views.display.view_config.size.height || 1080;
         }
         applyScalingToFit(container, canvasWidth, canvasHeight);
+        container.setAttribute('data-rendered', 'true');
         return;
     }
 
@@ -476,7 +625,10 @@ function renderPage(pageIndex, page) {
                 }
                 
                 // Handle automatic media playback if this is a media element
-                if (window.MediaControlManager && window.MediaControlManager.hasPlayControls(elementData)) {
+                const mediaHidden = element.visible === false || elementData.appearance_visible === false;
+                const mediaStartMethod = ((elementData.media_config || {}).start_method) || 'control';
+                if (!window.displaySnapshot && window.MediaControlManager && window.MediaControlManager.hasPlayControls(elementData)
+                    && !(mediaHidden && mediaStartMethod === 'on_load')) {
                     // Handle automatic playback based on media_config
                     window.MediaControlManager.handleAutomaticPlayback(element.id, elementData, pageStartTime);
                 }
@@ -487,14 +639,25 @@ function renderPage(pageIndex, page) {
                     return;
                 }
                 
-                // Handle initial visibility based on appearance mode
-                const appearanceMode = element.appearance_mode || 'on_load';
+                // Handle initial visibility based on live room state first, then appearance mode
+                const appearanceMode = element.appearance_mode || elementData.appearance_mode || 'on_load';
+                const liveVisible = (elementData.appearance_visible !== undefined)
+                    ? elementData.appearance_visible
+                    : element.appearance_visible;
                 
-                if (appearanceMode === 'control') {
-                    // Control mode: elements should be hidden by default and only shown when toggled on from control page
+                if (liveVisible === true) {
+                    element.appearance_visible = true;
+                    if (el) {
+                        el.style.display = 'block';
+                        if (element.is_question || elementData.is_question) {
+                            notifyQuestionVisible(element.id);
+                            triggerStopwatchStart(element.id, 'on_appear');
+                        }
+                    }
+                } else if (appearanceMode === 'control' || liveVisible === false && appearanceMode !== 'global_delay' && appearanceMode !== 'local_delay' && appearanceMode !== 'after_previous') {
                     if (el) {
                         el.style.display = 'none';
-                        element.appearance_visible = false; // Start as hidden
+                        element.appearance_visible = false;
                     }
                 } else if (appearanceMode === 'global_delay') {
                     // Global delay: show after X seconds
@@ -502,22 +665,19 @@ function renderPage(pageIndex, page) {
                     if (el) {
                         el.style.display = 'none';
                     }
-                    setTimeout(() => {
+                    scheduleAppearance(() => {
                         if (el) {
                             el.style.display = 'block';
                             element.appearance_visible = true;
                             // Notify control page to update toggle
-                            if (socket && window.roomCode) {
+                            if (!window.displaySnapshot && socket && window.roomCode) {
                                 socket.emit('element_appearance_changed', {
                                     room_code: window.roomCode,
                                     element_id: element.id,
                                     visible: true
                                 });
                             }
-                            // If this is a question, notify server for timing
-                            if (element.is_question) {
-                                notifyQuestionVisible(element.id);
-                            }
+                            revealQuestionIfNeeded(element);
                         }
                     }, delay);
                 } else if (appearanceMode === 'after_previous' && index > 0) {
@@ -563,25 +723,21 @@ function renderPage(pageIndex, page) {
                 const prevEl = document.getElementById(prevElement.id);
                 if (prevEl && el) {
                     // Use MutationObserver to watch for display changes
-                    const observer = new MutationObserver((mutations) => {
+                    watchAppearance(prevEl, () => {
                         if (prevEl.style.display === 'block' && el.style.display === 'none') {
                             el.style.display = 'block';
                             element.appearance_visible = true;
                             // Notify control page
-                            if (socket) {
+                            if (!window.displaySnapshot && socket) {
                                 socket.emit('element_appearance_changed', {
                                     room_code: window.roomCode,
                                     element_id: element.id,
                                     visible: true
                                 });
                             }
-                            // If this is a question, notify server for timing
-                            if (element.is_question) {
-                                notifyQuestionVisible(element.id);
-                            }
+                            revealQuestionIfNeeded(element);
                         }
                     });
-                    observer.observe(prevEl, { attributes: true, attributeFilter: ['style'] });
                 }
             } else if (appearanceMode === 'local_delay') {
                 // Watch previous element and show after delay
@@ -593,22 +749,19 @@ function renderPage(pageIndex, page) {
                     // Function to show element after delay
                     const showAfterDelay = () => {
                         if (el && el.style.display === 'none') {
-                            setTimeout(() => {
+                            scheduleAppearance(() => {
                                 if (el) {
                                     el.style.display = 'block';
                                     element.appearance_visible = true;
                                     // Notify control page
-                                    if (socket && window.roomCode) {
+                                    if (!window.displaySnapshot && socket && window.roomCode) {
                                         socket.emit('element_appearance_changed', {
                                             room_code: window.roomCode,
                                             element_id: element.id,
                                             visible: true
                                         });
                                     }
-                                    // If this is a question, notify server for timing
-                                    if (element.is_question) {
-                                        notifyQuestionVisible(element.id);
-                                    }
+                                    revealQuestionIfNeeded(element);
                                 }
                             }, delay);
                         }
@@ -620,12 +773,11 @@ function renderPage(pageIndex, page) {
                     }
                     
                     // Watch for changes to previous element's visibility
-                    const observer = new MutationObserver((mutations) => {
+                    watchAppearance(prevEl, () => {
                         if (prevEl.style.display === 'block' && el.style.display === 'none') {
                             showAfterDelay();
                         }
                     });
-                    observer.observe(prevEl, { attributes: true, attributeFilter: ['style'] });
                 }
             }
         });
@@ -647,6 +799,15 @@ function renderPage(pageIndex, page) {
     
     // Apply scaling to fit viewport
     applyScalingToFit(container, canvasWidth, canvasHeight);
+
+    if (window.MediaPlayer && window.MediaPlayer.preloadPage) {
+        window.MediaPlayer.preloadPage(page).then(function () {
+            resumePlayingMedia(page);
+        });
+    } else {
+        resumePlayingMedia(page);
+    }
+    container.setAttribute('data-rendered', 'true');
     
     // Room code display in bottom left (positioned relative to viewport, not scaled content)
     const roomCodeEl = document.getElementById('room-code-display');
@@ -663,6 +824,96 @@ function renderPage(pageIndex, page) {
         roomCodeEl.style.fontSize = '1.2rem';
         roomCodeEl.style.fontWeight = 'bold';
     }
+}
+
+function findElementData(elementId) {
+    if (!quiz || !quiz.pages) return null;
+    for (let i = 0; i < quiz.pages.length; i++) {
+        const page = quiz.pages[i];
+        if (page.elements && page.elements[elementId]) {
+            return Object.assign({ id: elementId }, page.elements[elementId]);
+        }
+    }
+    return null;
+}
+
+function notifyMediaEnded(elementId) {
+    if (!window.displaySnapshot && socket && window.roomCode) {
+        socket.emit('media_finished', {
+            room_code: window.roomCode,
+            element_id: elementId
+        });
+    }
+    const qElement = findElementData(elementId);
+    if (qElement && qElement.is_question && qElement.question_config) {
+        const questionType = qElement.question_config.question_type;
+        const timerStartMethod = qElement.question_config.timer_start_method || 'user';
+        if (questionType === 'stopwatch' && timerStartMethod === 'on_end') {
+            triggerStopwatchStart(elementId, 'on_end');
+        }
+    }
+    if (window.MediaControlManager && window.MediaControlManager.notifyMediaFinished) {
+        window.MediaControlManager.notifyMediaFinished(elementId);
+    }
+}
+
+function onDisplayMediaStarted(elementId) {
+    if (!window.displaySnapshot && socket && window.roomCode) {
+        socket.emit('media_started', {
+            room_code: window.roomCode,
+            element_id: elementId
+        });
+    }
+    if (window.MediaControlManager && window.MediaControlManager.notifyMediaStarted) {
+        window.MediaControlManager.notifyMediaStarted(elementId);
+    }
+    triggerStopwatchStart(elementId, 'on_play');
+}
+
+function playDisplayMedia(elementId) {
+    const elementData = findElementData(elementId) || { id: elementId };
+    const volume = (elementData.properties && elementData.properties.volume !== undefined)
+        ? parseFloat(elementData.properties.volume)
+        : 1.0;
+    const loop = elementData.loop === true;
+    const startPlayback = function () {
+        if (window.MediaPlayer && window.MediaPlayer.play) {
+            return window.MediaPlayer.play(elementId, elementData, {
+                volume: volume,
+                loop: loop,
+                onEnded: notifyMediaEnded,
+                onStarted: function () {
+                    onDisplayMediaStarted(elementId);
+                }
+            });
+        }
+        const media = document.getElementById('audio-' + elementId) ||
+            document.getElementById('video-' + elementId) ||
+            (document.getElementById(elementId) && (
+                document.getElementById(elementId).querySelector('audio') ||
+                document.getElementById(elementId).querySelector('video')
+            ));
+        if (!media) {
+            return Promise.reject(new Error('MediaPlayer unavailable'));
+        }
+        return media.play().then(function () {
+            onDisplayMediaStarted(elementId);
+        });
+    };
+    startPlayback().catch(function (err) {
+        console.error('[Display] Media play failed:', err);
+    });
+}
+
+function resumePlayingMedia(page) {
+    if (window.displaySnapshot) return;
+    if (!page || !page.elements) return;
+    Object.keys(page.elements).forEach(function (elementId) {
+        const elementData = page.elements[elementId];
+        if (elementData && elementData.media_playing) {
+            playDisplayMedia(elementId);
+        }
+    });
 }
 
 function handleElementControl(elementId, action) {
@@ -702,6 +953,13 @@ function handleElementControl(elementId, action) {
                         } : null;
                         if (el && el.is_question) {
                             notifyQuestionVisible(elementId);
+                            triggerStopwatchStart(elementId, 'on_appear');
+                        }
+                        const shown = page.elements[elementId];
+                        const mediaStartMethod = ((shown && shown.media_config) || {}).start_method || 'control';
+                        if (!window.displaySnapshot && shown && mediaStartMethod === 'on_load'
+                            && window.MediaControlManager && window.MediaControlManager.hasPlayControls(shown)) {
+                            window.MediaControlManager.handleAutomaticPlayback(elementId, shown, Date.now());
                         }
                     }
                 });
@@ -711,338 +969,33 @@ function handleElementControl(elementId, action) {
             element.style.display = 'none';
             break;
         case 'play':
-            // Check if this is a counter element
             const counterText = element.querySelector(`#counter-text-${baseId}`);
             if (counterText && window.CounterManager) {
-                // Find the element data to get properties
-                let elementData = null;
-                if (quiz && quiz.pages) {
-                    quiz.pages.forEach(page => {
-                        if (page.elements && page.elements[baseId]) {
-                            elementData = {
-                                id: baseId,
-                                ...page.elements[baseId]
-                            };
-                        }
-                    });
-                }
-                
+                const elementData = findElementData(baseId);
                 if (elementData && elementData.properties) {
-                    // Start the counter
                     window.CounterManager.startCounter(baseId, elementData.properties, (id, value, displayText) => {
                         const textEl = document.querySelector(`#counter-text-${id}`);
                         if (textEl) {
                             textEl.textContent = displayText;
                         }
                     }, (id) => {
-                        // Completion callback: notify control that counter finished playing
-                        if (socket && window.roomCode) {
-                            socket.emit('media_finished', {
-                                room_code: window.roomCode,
-                                element_id: id
-                            });
-                        }
+                        notifyMediaEnded(id);
                     });
                 }
             } else {
-                // Find audio/video element - audio/video elements use regular element IDs, not prefixed
-                // The audio/video tags are children of the element container
-                let audio = element.querySelector('audio');
-                let video = element.querySelector('video');
-                
-                // Fallback: try finding by ID if querySelector didn't work
-                if (!audio) {
-                    audio = document.getElementById(`audio-${baseId}`);
-                }
-                if (!video) {
-                    video = document.getElementById(`video-${baseId}`);
-                }
-                
-                // Get element data to construct src if needed
-                let elementData = null;
-                let volume = 1.0;
-                if (quiz && quiz.pages) {
-                    quiz.pages.forEach(page => {
-                        if (page.elements && page.elements[baseId]) {
-                            elementData = {
-                                id: baseId,
-                                ...page.elements[baseId]
-                            };
-                            if (elementData.properties && elementData.properties.volume !== undefined) {
-                                volume = parseFloat(elementData.properties.volume);
-                            }
-                        }
-                    });
-                }
-                
-                // If audio element found but has no src, set it from element data
-                if (audio && !audio.src && elementData) {
-                    let src = elementData.media_url || elementData.src || elementData.url || elementData.file_name || elementData.filename || '';
-                    // If src is a filename without path prefix, add the API path
-                    if (src && !src.startsWith('http') && !src.startsWith('/')) {
-                        src = '/api/media/serve/' + src;
-                    }
-                    if (src) {
-                        audio.src = src;
-                    }
-                }
-                
-                // If video element found but has no src, set it from element data
-                if (video && !video.src && elementData) {
-                    let src = elementData.media_url || elementData.src || elementData.url || elementData.file_name || elementData.filename || '';
-                    // If src is a filename without path prefix, add the API path
-                    if (src && !src.startsWith('http') && !src.startsWith('/')) {
-                        src = '/api/media/serve/' + src;
-                    }
-                    if (src) {
-                        video.src = src;
-                    }
-                }
-                
-                console.log('[handleElementControl] Looking for audio/video in container:', elementId, 'element:', element, 'children:', Array.from(element.children).map(c => c.tagName + (c.id ? '#' + c.id : '')));
-                
-                if (audio) {
-                    audio.volume = volume;
-                    console.log('[handleElementControl] Playing audio:', {
-                        audio: audio,
-                        src: audio.src,
-                        currentSrc: audio.currentSrc,
-                        readyState: audio.readyState,
-                        volume: volume,
-                        element: element,
-                        paused: audio.paused
-                    });
-                    
-                    // Try to play immediately - browser will handle buffering
-                    const playPromise = audio.play();
-                    
-                    if (playPromise !== undefined) {
-                        playPromise
-                            .then(() => {
-                                console.log('[handleElementControl] Audio playback started successfully');
-                                
-                                // Notify any playable elements (audio, video, counter) waiting for this to start
-                                // Dispatch a 'play' event so media-control-manager can trigger waiting elements
-                                audio.dispatchEvent(new Event('play'));
-                                
-                                // Also notify MediaControlManager if available
-                                if (window.MediaControlManager && window.MediaControlManager.notifyMediaStarted) {
-                                    window.MediaControlManager.notifyMediaStarted(baseId);
-                                }
-                            })
-                            .catch(err => {
-                                console.error('[handleElementControl] Error playing audio:', err);
-                                // If play failed, try loading first then playing
-                                if (audio.readyState === 0 || !audio.src) {
-                                    console.log('[handleElementControl] Audio not loaded, loading first...');
-                                    audio.load();
-                                    // Try again after load
-                                    audio.addEventListener('canplay', function tryPlayAgain() {
-                                        audio.removeEventListener('canplay', tryPlayAgain);
-                                        audio.play().catch(err2 => {
-                                            console.error('[handleElementControl] Error playing audio after load:', err2);
-                                        });
-                                    }, { once: true });
-                                } else {
-                                    // Audio is loaded but play failed - might be autoplay policy
-                                    console.warn('[handleElementControl] Audio play failed, might be blocked by autoplay policy');
-                                }
-                            });
-                    } else {
-                        // Fallback for older browsers
-                        audio.play();
-                    }
-                    
-                    // Check for stopwatch questions that should start on play
-                    // The question element itself might be the playable element
-                    if (quiz && quiz.pages) {
-                        quiz.pages.forEach(page => {
-                            if (page.elements && page.elements[baseId]) {
-                                const qElement = page.elements[baseId];
-                                if (qElement.is_question && qElement.question_config) {
-                                    const questionType = qElement.question_config.question_type;
-                                    if (questionType === 'stopwatch') {
-                                        const timerStartMethod = qElement.question_config.timer_start_method || 'user';
-                                        if (timerStartMethod === 'on_play') {
-                                            triggerStopwatchStart(baseId, 'on_play');
-                                        }
-                                    }
-                                }
-                            }
-                        });
-                    }
-                    
-                    // Add event listener for when audio ends
-                    audio.addEventListener('ended', () => {
-                        // Notify control that media finished playing
-                        if (socket && window.roomCode) {
-                            socket.emit('media_finished', {
-                                room_code: window.roomCode,
-                                element_id: baseId
-                            });
-                        }
-                        
-                        // Check for stopwatch questions that should start on end
-                        if (quiz && quiz.pages) {
-                            quiz.pages.forEach(page => {
-                                if (page.elements && page.elements[baseId]) {
-                                    const qElement = page.elements[baseId];
-                                    if (qElement.is_question && qElement.question_config) {
-                                        const questionType = qElement.question_config.question_type;
-                                        if (questionType === 'stopwatch') {
-                                            const timerStartMethod = qElement.question_config.timer_start_method || 'user';
-                                            if (timerStartMethod === 'on_end') {
-                                                triggerStopwatchStart(baseId, 'on_end');
-                                            }
-                                        }
-                                    }
-                                }
-                            });
-                        }
-                    });
-                }
-                if (video) {
-                    video.volume = volume;
-                    console.log('[handleElementControl] Playing video:', video, 'src:', video.src, 'volume:', volume, 'element:', element);
-                    
-                    // Ensure video is ready before playing
-                    const playVideo = () => {
-                        // Check if video is ready to play
-                        if (video.readyState >= 2) { // HAVE_CURRENT_DATA or higher
-                            video.play().then(() => {
-                                console.log('[handleElementControl] Video playback started successfully');
-                                
-                                // Notify any playable elements (audio, video, counter) waiting for this to start
-                                // Dispatch a 'play' event so media-control-manager can trigger waiting elements
-                                video.dispatchEvent(new Event('play'));
-                                
-                                // Also notify MediaControlManager if available
-                                if (window.MediaControlManager && window.MediaControlManager.notifyMediaStarted) {
-                                    window.MediaControlManager.notifyMediaStarted(baseId);
-                                }
-                            }).catch(err => {
-                                console.error('[handleElementControl] Error playing video:', err, video, video.src);
-                            });
-                        } else {
-                            // Wait for video to be ready
-                            const onCanPlay = () => {
-                                video.removeEventListener('canplay', onCanPlay);
-                                video.play().then(() => {
-                                    console.log('[handleElementControl] Video playback started successfully');
-                                    
-                                    // Notify any playable elements (audio, video, counter) waiting for this to start
-                                    video.dispatchEvent(new Event('play'));
-                                    
-                                    if (window.MediaControlManager && window.MediaControlManager.notifyMediaStarted) {
-                                        window.MediaControlManager.notifyMediaStarted(baseId);
-                                    }
-                                }).catch(err => {
-                                    console.error('[handleElementControl] Error playing video:', err, video, video.src);
-                                });
-                            };
-                            video.addEventListener('canplay', onCanPlay);
-                            // Load the video if src was just set or if not loading
-                            if (video.readyState === 0) {
-                                video.load();
-                            }
-                            // Timeout fallback - play even if canplay doesn't fire
-                            setTimeout(() => {
-                                video.removeEventListener('canplay', onCanPlay);
-                                if (video.readyState > 0) {
-                                    video.play().catch(err => {
-                                        console.error('[handleElementControl] Error playing video (timeout fallback):', err);
-                                    });
-                                }
-                            }, 100);
-                        }
-                    };
-                    
-                    playVideo();
-                    
-                    // Check for stopwatch questions that should start on play
-                    // The question element itself might be the playable element
-                    if (quiz && quiz.pages) {
-                        quiz.pages.forEach(page => {
-                            if (page.elements && page.elements[baseId]) {
-                                const qElement = page.elements[baseId];
-                                if (qElement.is_question && qElement.question_config) {
-                                    const questionType = qElement.question_config.question_type;
-                                    if (questionType === 'stopwatch') {
-                                        const timerStartMethod = qElement.question_config.timer_start_method || 'user';
-                                        if (timerStartMethod === 'on_play') {
-                                            triggerStopwatchStart(baseId, 'on_play');
-                                        }
-                                    }
-                                }
-                            }
-                        });
-                    }
-                    
-                    // Add event listener for when video ends
-                    video.addEventListener('ended', () => {
-                        // Notify control that media finished playing
-                        if (socket && window.roomCode) {
-                            socket.emit('media_finished', {
-                                room_code: window.roomCode,
-                                element_id: baseId
-                            });
-                        }
-                        
-                        // Check for stopwatch questions that should start on end
-                        if (quiz && quiz.pages) {
-                            quiz.pages.forEach(page => {
-                                if (page.elements && page.elements[baseId]) {
-                                    const qElement = page.elements[baseId];
-                                    if (qElement.is_question && qElement.question_config) {
-                                        const questionType = qElement.question_config.question_type;
-                                        if (questionType === 'stopwatch') {
-                                            const timerStartMethod = qElement.question_config.timer_start_method || 'user';
-                                            if (timerStartMethod === 'on_end') {
-                                                triggerStopwatchStart(baseId, 'on_end');
-                                            }
-                                        }
-                                    }
-                                }
-                            });
-                        }
-                    });
-                }
-                
-                if (!audio && !video) {
-                    console.warn('[handleElementControl] Audio/video element not found for:', elementId, 'baseId:', baseId, 'container:', element, 'children:', Array.from(element.children).map(c => c.tagName + (c.id ? '#' + c.id : '')));
-                }
+                playDisplayMedia(baseId);
             }
             break;
         case 'pause':
-            // Check if this is a counter element
             if (window.CounterManager && window.CounterManager.isCounterRunning && window.CounterManager.isCounterRunning(baseId)) {
                 window.CounterManager.stopCounter(baseId);
+            } else if (window.MediaPlayer && window.MediaPlayer.pause) {
+                window.MediaPlayer.pause(baseId);
             } else {
-                // Not a counter, try audio/video
-                // Audio/video elements are children of the element container
-                let audio2 = element.querySelector('audio');
-                let video2 = element.querySelector('video');
-                
-                // Fallback: try finding by ID if querySelector didn't work
-                if (!audio2) {
-                    audio2 = document.getElementById(`audio-${baseId}`);
-                }
-                if (!video2) {
-                    video2 = document.getElementById(`video-${baseId}`);
-                }
-                
-                if (audio2) {
-                    console.log('[handleElementControl] Pausing audio:', audio2);
-                    audio2.pause();
-                }
-                if (video2) {
-                    console.log('[handleElementControl] Pausing video:', video2);
-                    video2.pause();
-                }
-                
-                if (!audio2 && !video2) {
-                    console.warn('[handleElementControl] Audio/video element not found for pause:', elementId, 'baseId:', baseId, element);
-                }
+                const audio2 = element.querySelector('audio') || document.getElementById(`audio-${baseId}`);
+                const video2 = element.querySelector('video') || document.getElementById(`video-${baseId}`);
+                if (audio2) audio2.pause();
+                if (video2) video2.pause();
             }
             break;
     }
@@ -1260,7 +1213,7 @@ function showQuizNotRunning() {
     errorDiv.appendChild(roomCodeEl);
     
     const backButton = document.createElement('a');
-    backButton.href = '/';
+    backButton.href = (window.APP_BASE_PATH || '') + '/';
     backButton.textContent = 'Go to Home';
     backButton.style.cssText = 'display: inline-block; padding: 1rem 2rem; background: #667eea; color: white; text-decoration: none; border-radius: 8px; font-size: 1.1rem; font-weight: 500; margin-top: 1rem;';
     errorDiv.appendChild(backButton);
@@ -1399,6 +1352,103 @@ function populateFinalResults(content, rankings) {
     content.appendChild(mainContainer);
 }
 
+function wantsShowOnMainImage(data) {
+    if (!data) return false;
+    if (data.showOnMainImage) return true;
+    if (data.answerVisibility && data.answerVisibility.showOnMainImage) return true;
+    if (data.answer_overlay && data.answer_overlay.answerVisibility && data.answer_overlay.answerVisibility.showOnMainImage) return true;
+    return false;
+}
+
+function clearMainImageClickMarks() {
+    document.querySelectorAll('.main-image-click-mark').forEach(function (mark) {
+        mark.remove();
+    });
+    document.querySelectorAll('[data-main-image-click-host]').forEach(function (host) {
+        if (host.dataset.mainImageOverflow !== undefined) {
+            host.style.overflow = host.dataset.mainImageOverflow;
+            delete host.dataset.mainImageOverflow;
+        }
+        host.removeAttribute('data-main-image-click-host');
+        host.removeAttribute('data-main-image-click-ready');
+    });
+}
+
+function renderMainImageClickMarks(data) {
+    const questionId = data.question_id;
+    const host = questionId ? document.getElementById(questionId) : null;
+    const img = host ? host.querySelector('img') : null;
+    if (!host || !img) {
+        return false;
+    }
+
+    const Common = window.QuestionTypes ? QuestionTypes.Common : null;
+    const answers = data.answers || {};
+    const participants = data.participants || {};
+    const answerVisibility = data.answerVisibility || {};
+    const visibleParticipantIds = answerVisibility.visibleParticipantIds || [];
+    const controlAnswerVisible = !!answerVisibility.controlAnswerVisible;
+    const correctAnswer = data.correctAnswer;
+
+    host.dataset.mainImageClickHost = 'true';
+    if (host.dataset.mainImageOverflow === undefined) {
+        host.dataset.mainImageOverflow = host.style.overflow || '';
+    }
+    host.style.overflow = 'visible';
+    if (!host.style.position) {
+        host.style.position = 'absolute';
+    }
+
+    const drawMarks = function () {
+        host.querySelectorAll('.main-image-click-mark').forEach(function (mark) {
+            mark.remove();
+        });
+
+        const rect = img.getBoundingClientRect();
+        const radiusPx = Math.min(rect.width, rect.height) * 0.1;
+        const visibleParticipantIdsSet = new Set(visibleParticipantIds || []);
+        const allParticipantIds = Object.keys(participants || {});
+        const participantIndexMap = {};
+        allParticipantIds.forEach(function (pid, idx) {
+            participantIndexMap[pid] = idx;
+        });
+
+        Object.entries(answers || {}).forEach(function (entry) {
+            const participantId = entry[0];
+            const answerData = entry[1];
+            if (!visibleParticipantIdsSet.has(participantId)) return;
+            if (!answerData || !answerData.answer || typeof answerData.answer !== 'object') return;
+            if (answerData.answer.x === undefined || answerData.answer.y === undefined) return;
+
+            const colorIndex = participantIndexMap[participantId] !== undefined ? participantIndexMap[participantId] : 0;
+            const color = Common ? Common.getParticipantColor(colorIndex) : '#FF0000';
+            const mark = document.createElement('div');
+            mark.className = 'main-image-click-mark';
+            mark.style.cssText = 'position: absolute; width: ' + (radiusPx * 2) + 'px; height: ' + (radiusPx * 2) + 'px; border-radius: 50%; border: 3px solid ' + color + '; background: ' + (Common ? Common.hexToRgba(color, 0.2) : 'rgba(255,0,0,0.2)') + '; left: ' + answerData.answer.x + '%; top: ' + answerData.answer.y + '%; transform: translate(-50%, -50%); pointer-events: none; box-shadow: 0 0 8px ' + color + '80; z-index: 5;';
+            mark.title = (participants[participantId] && participants[participantId].name ? participants[participantId].name : 'Participant');
+            host.appendChild(mark);
+        });
+
+        if (controlAnswerVisible && correctAnswer && typeof correctAnswer === 'object' &&
+            correctAnswer.x !== undefined && correctAnswer.y !== undefined) {
+            const controlMark = document.createElement('div');
+            controlMark.className = 'main-image-click-mark control-answer-highlight';
+            controlMark.style.cssText = 'position: absolute; width: ' + (radiusPx * 2) + 'px; height: ' + (radiusPx * 2) + 'px; border-radius: 50%; border: 4px solid #2196F3; background: rgba(33, 150, 243, 0.3); left: ' + correctAnswer.x + '%; top: ' + correctAnswer.y + '%; transform: translate(-50%, -50%); pointer-events: none; box-shadow: 0 0 12px #2196F3; z-index: 10;';
+            controlMark.title = 'Correct Answer';
+            host.appendChild(controlMark);
+        }
+
+        host.setAttribute('data-main-image-click-ready', 'true');
+    };
+
+    if (img.complete && img.naturalWidth) {
+        drawMarks();
+    } else {
+        img.addEventListener('load', drawMarks, { once: true });
+    }
+    return true;
+}
+
 function handleAnswerDisplayToggle(data) {
     const visible = data.visible;
     const questionId = data.question_id;
@@ -1408,9 +1458,15 @@ function handleAnswerDisplayToggle(data) {
     if (overlay) {
         overlay.remove();
     }
+    clearMainImageClickMarks();
     
     if (!visible) {
         return; // Just hide if toggle is off
+    }
+
+    const answerType = data.answerType || 'text';
+    if (answerType === 'image_click' && wantsShowOnMainImage(data) && renderMainImageClickMarks(data)) {
+        return;
     }
     
     // Create overlay
@@ -1432,7 +1488,6 @@ function handleAnswerDisplayToggle(data) {
     contentContainer.appendChild(closeBtn);
     
     // Render answers based on answer type
-    const answerType = data.answerType || 'text';
     const questionTitle = data.questionTitle || 'Question';
     const answers = data.answers || {};
     const participants = data.participants || {};
@@ -1453,14 +1508,15 @@ function handleAnswerDisplayToggle(data) {
     if (answerType === 'image_click') {
         renderImageClickAnswersDisplay(contentContainer, answers, participants, data.imageSrc, visibleParticipantIds, controlAnswerVisible, correctAnswer);
     } else {
-        renderTextAnswersDisplay(contentContainer, answers, participants, answerType, visibleParticipantIds, controlAnswerVisible, correctAnswer);
+        renderTextAnswersDisplay(contentContainer, answers, participants, answerType, visibleParticipantIds, controlAnswerVisible, correctAnswer, !!data.anonymous);
     }
     
     overlay.appendChild(contentContainer);
+    overlay.setAttribute('data-overlay-ready', 'true');
     document.body.appendChild(overlay);
 }
 
-function renderTextAnswersDisplay(container, answers, participants, answerType, visibleParticipantIds, controlAnswerVisible, correctAnswer) {
+function renderTextAnswersDisplay(container, answers, participants, answerType, visibleParticipantIds, controlAnswerVisible, correctAnswer, anonymous) {
     const answersList = document.createElement('div');
     answersList.style.cssText = 'display: flex; flex-direction: column; gap: 1rem;';
     
@@ -1481,30 +1537,41 @@ function renderTextAnswersDisplay(container, answers, participants, answerType, 
         noAnswers.textContent = 'No answers to display';
         answersList.appendChild(noAnswers);
     } else {
-        submittedAnswers.forEach(participantId => {
+        submittedAnswers.forEach((participantId, index) => {
             const answerData = answers[participantId];
             const participant = participants[participantId] || {};
             
             const answerRow = document.createElement('div');
             answerRow.style.cssText = 'display: flex; align-items: flex-start; gap: 1rem; padding: 1.5rem; background: #f5f5f5; border-radius: 8px; border-left: 4px solid #2196F3;';
             
-            // Avatar
-            const avatar = document.createElement('div');
-            avatar.textContent = window.getAvatarEmoji ? window.getAvatarEmoji(participant.avatar) : '👤';
-            avatar.style.cssText = 'font-size: 2rem; width: 60px; height: 60px; display: flex; align-items: center; justify-content: center; flex-shrink: 0; background: white; border-radius: 50%;';
-            answerRow.appendChild(avatar);
+            if (anonymous) {
+                const number = document.createElement('div');
+                number.textContent = String(index + 1);
+                number.style.cssText = 'font-size: 1.4rem; font-weight: bold; width: 48px; height: 48px; display: flex; align-items: center; justify-content: center; flex-shrink: 0; background: white; border-radius: 50%; color: #2196F3;';
+                answerRow.appendChild(number);
+            } else {
+                // Avatar
+                const avatar = document.createElement('div');
+                avatar.textContent = window.getAvatarEmoji ? window.getAvatarEmoji(participant.avatar) : '👤';
+                avatar.style.cssText = 'font-size: 2rem; width: 60px; height: 60px; display: flex; align-items: center; justify-content: center; flex-shrink: 0; background: white; border-radius: 50%;';
+                answerRow.appendChild(avatar);
+            }
             
             // Name and answer
             const info = document.createElement('div');
             info.style.cssText = 'flex: 1;';
             
-            const name = document.createElement('div');
-            name.textContent = participant.name || 'Unknown';
-            name.style.cssText = 'font-weight: bold; font-size: 1.3rem; color: #333; margin-bottom: 0.5rem;';
-            info.appendChild(name);
+            if (!anonymous) {
+                const name = document.createElement('div');
+                name.textContent = participant.name || 'Unknown';
+                name.style.cssText = 'font-weight: bold; font-size: 1.3rem; color: #333; margin-bottom: 0.5rem;';
+                info.appendChild(name);
+            }
             
             const answerText = document.createElement('div');
-            answerText.style.cssText = 'font-size: 1.1rem; color: #666; line-height: 1.6;';
+            answerText.style.cssText = anonymous
+                ? 'font-size: 1.4rem; color: #333; line-height: 1.6;'
+                : 'font-size: 1.1rem; color: #666; line-height: 1.6;';
             if (answerData && answerData.answer !== undefined) {
                 answerText.textContent = String(answerData.answer || '');
             } else {

@@ -12,10 +12,11 @@
     z-index: 1000;
     background: white;
     border-bottom: 3px solid #2196F3;
-    padding: 1rem 2rem;
+    padding: 0.75rem 1rem;
     display: flex;
     align-items: center;
-    gap: 1rem;
+    flex-wrap: wrap;
+    gap: 0.6rem 0.85rem;
     box-shadow: 0 2px 4px rgba(0,0,0,0.1);
 }
 
@@ -37,11 +38,34 @@
     color: #333;
 }
 
+#participant-standing {
+    display: flex;
+    align-items: baseline;
+    gap: 0.5rem;
+    margin-left: auto;
+    flex-wrap: nowrap;
+}
+
 #participant-score {
-    font-size: 1.5rem;
+    font-size: 1.35rem;
     font-weight: bold;
     color: #2196F3;
-    margin-left: 1rem;
+}
+
+#participant-place {
+    font-size: 1rem;
+    font-weight: 600;
+    color: #555;
+    white-space: nowrap;
+}
+
+.question-points {
+    font-size: 0.95rem;
+    font-weight: 700;
+    color: #2196F3;
+    margin: 0;
+    flex-shrink: 0;
+    white-space: nowrap;
 }
 
 #participant-content {

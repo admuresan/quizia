@@ -160,7 +160,7 @@ QuestionTypes.Stopwatch.ParticipantView = (function() {
         container.appendChild(outerContainer);
         
         // Expose a function to programmatically start the stopwatch (for auto-start)
-        outerContainer.startStopwatch = () => {
+        outerContainer.startStopwatch = (elapsedMs) => {
             if (!isSubmitted && startTime === null) {
                 // Temporarily enable button if it's disabled (for auto-start)
                 const wasDisabled = startBtn.disabled;
@@ -169,6 +169,10 @@ QuestionTypes.Stopwatch.ParticipantView = (function() {
                     startBtn.style.cssText = 'padding: 0.5rem 1rem; background: #4CAF50; color: white; border: none; border-radius: 4px; cursor: pointer; font-size: 0.9rem; font-weight: 500;';
                 }
                 startBtn.click();
+                if (elapsedMs && elapsedMs > 0) {
+                    elapsedTime = elapsedMs;
+                    startTime = Date.now() - elapsedMs;
+                }
             }
         };
     }

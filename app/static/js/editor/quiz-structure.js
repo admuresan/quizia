@@ -128,6 +128,22 @@
     }
 
     /**
+     * True when a selected editor element belongs to this page.
+     * Child controls belong through their parent question.
+     */
+    function elementBelongsToPage(page, element) {
+        if (!page || !element || !element.id) return false;
+        if (element.type === 'appearance_control' || element.id === 'appearance-control-modal' || element.id === 'appearance_control_modal') {
+            return true;
+        }
+        const elements = page.elements && typeof page.elements === 'object' ? page.elements : {};
+        if (element.parent_id) {
+            return !!elements[element.parent_id];
+        }
+        return !!elements[element.id];
+    }
+
+    /**
      * Get elements dictionary from a page (new format only)
      */
     function getPageElements(page) {
@@ -274,6 +290,7 @@
                         parent_id: elementId,
                         view: 'control',
                         ...properties, // Inherit properties from parent
+                        ...(elementData.content ? { content: elementData.content } : {}),
                         x: x,
                         y: y,
                         width: width,
@@ -287,7 +304,10 @@
                         question_config: {
                             question_type: questionConfig.question_type || 'text',
                             options: questionConfig.options || [],
-                            timer_start_method: questionConfig.timer_start_method || 'user'
+                            timer_start_method: questionConfig.timer_start_method || 'user',
+                            anonymous_answers: !!questionConfig.anonymous_answers,
+                            options_from_question_id: questionConfig.options_from_question_id || '',
+                            show_on_main_image: !!questionConfig.show_on_main_image
                         }
                     };
                     result.push(answerDisplayElement);
@@ -309,6 +329,8 @@
                 element_name: elementData.element_name || null,
                 // Merge properties into element
                 ...properties,
+                // Top-level content is the saved rich text; properties.content can lag behind
+                ...(elementData.content ? { content: elementData.content } : {}),
                 // Add positioning from local config (absolute pixel values from top-left of canvas)
                 x: config.x || 0,
                 y: config.y || 0,
@@ -322,8 +344,13 @@
                 // Use timer_delay for timer elements, otherwise use config.delay
                 appearance_delay: appearanceType === 'timer' ? timerDelay : (appearanceConfig.config?.delay || 0),
                 appearance_visible: initialVisible,
+                // Keep timer settings on the merged element so later saves do not drop them
+                ...(appearanceConfig.timer_trigger !== undefined ? { timer_trigger: appearanceConfig.timer_trigger } : {}),
+                ...(appearanceConfig.timer_delay !== undefined ? { timer_delay: appearanceConfig.timer_delay } : {}),
                 // Add layer_order for overlay/layering (separate from appearance_order)
                 layer_order: elementData.layer_order || 1,
+                media_config: elementData.media_config || undefined,
+                loop: elementData.loop,
                 // Add question properties if it's a question
                 question_title: questionConfig.question_title || '',
                 question_correct_answer: questionConfig.question_correct_answer || '',
@@ -336,7 +363,10 @@
                     question_title: questionConfig.question_title || '',
                     question_correct_answer: questionConfig.question_correct_answer || '',
                     options: questionConfig.options || [],
-                    timer_start_method: questionConfig.timer_start_method || 'user'
+                    timer_start_method: questionConfig.timer_start_method || 'user',
+                    anonymous_answers: !!questionConfig.anonymous_answers,
+                    options_from_question_id: questionConfig.options_from_question_id || '',
+                    show_on_main_image: !!questionConfig.show_on_main_image
                 }
             };
             
@@ -420,7 +450,10 @@
                         question_config: {
                             question_type: questionType,
                             options: questionConfig.options || [],
-                            timer_start_method: questionConfig.timer_start_method || 'user'
+                            timer_start_method: questionConfig.timer_start_method || 'user',
+                            anonymous_answers: !!questionConfig.anonymous_answers,
+                            options_from_question_id: questionConfig.options_from_question_id || '',
+                            show_on_main_image: !!questionConfig.show_on_main_image
                         }
                     };
                 result.push(answerInputElement);
@@ -460,7 +493,7 @@
     /**
      * Set background for a view
      */
-    function setViewBackground(page, viewName, background_color, background_image) {
+    function setViewBackground(page, viewName, background_color, background_image, imageOptions) {
         page = ensurePageNewFormat(page, 0); // Ensure format, pageIndex not critical here
         
         if (!page.views) {
@@ -482,9 +515,24 @@
         }
         
         if (background_image) {
+            const existing = (page.views[viewName].view_config.background &&
+                page.views[viewName].view_config.background.type === 'image' &&
+                page.views[viewName].view_config.background.config) || {};
+            const options = imageOptions || {};
+            const size = (window.BackgroundUtils && window.BackgroundUtils.normalizeImageSize)
+                ? window.BackgroundUtils.normalizeImageSize(options.size || existing.size || 'fill')
+                : (options.size || existing.size || 'fill');
+            const position = (window.BackgroundUtils && window.BackgroundUtils.normalizeImagePosition)
+                ? window.BackgroundUtils.normalizeImagePosition(options.position || existing.position || 'center')
+                : (options.position || existing.position || 'center');
             page.views[viewName].view_config.background = {
                 type: 'image',
-                config: { image_url: background_image }
+                config: {
+                    image_url: background_image,
+                    size: size,
+                    position: position,
+                    fill_color: options.fill_color || existing.fill_color || '#000000'
+                }
             };
         } else if (background_color) {
             page.views[viewName].view_config.background = {
@@ -504,13 +552,16 @@
         
         const elementId = element.id;
         if (!elementId) return page;
+
+        const existingElement = page.elements && page.elements[elementId];
+        const existingAppearance = (existingElement && existingElement.appearance_config) || {};
         
         // Determine which view this element belongs to
         const elementView = element.view || 'display';
         
         // Extract properties from element (everything except positioning and view-specific config)
         const properties = {};
-        const configKeys = ['x', 'y', 'width', 'height', 'rotation', 'view', 'id', 'type', 'is_question', 'visible', 'element_name'];
+        const configKeys = ['x', 'y', 'width', 'height', 'rotation', 'view', 'id', 'type', 'is_question', 'visible', 'element_name', 'properties', 'media_config', 'loop'];
         const appearanceKeys = ['appearance_mode', 'appearance_type', 'appearance_order', 'appearance_delay', 'appearance_visible', 'appearance_name', 'timer_trigger', 'timer_delay'];
         const questionKeys = ['question_config', 'question_title', 'question_type', 'question_correct_answer', 'answer_type', 'options'];
         
@@ -547,17 +598,27 @@
         
         // Calculate appearance_order if not provided (for new elements)
         let appearanceOrder = element.appearance_order;
+        if (!appearanceOrder && existingAppearance.appearance_order) {
+            appearanceOrder = existingAppearance.appearance_order;
+        }
         if (!appearanceOrder) {
             // Find the maximum appearance_order among existing elements and add 1
             let maxOrder = 0;
             if (page.elements && typeof page.elements === 'object') {
-                Object.values(page.elements).forEach(existingElement => {
-                    if (existingElement.appearance_config && existingElement.appearance_config.appearance_order) {
-                        maxOrder = Math.max(maxOrder, existingElement.appearance_config.appearance_order);
+                Object.values(page.elements).forEach(existing => {
+                    if (existing.appearance_config && existing.appearance_config.appearance_order) {
+                        maxOrder = Math.max(maxOrder, existing.appearance_config.appearance_order);
                     }
                 });
             }
             appearanceOrder = maxOrder + 1;
+        }
+
+        function resolvedAppearanceType() {
+            const raw = element.appearance_type || element.appearance_mode;
+            if (raw === 'timer' || raw === 'local_delay' || raw === 'global_delay') return 'timer';
+            if (raw === 'control' || raw === 'on_load') return raw;
+            return existingAppearance.appearance_type || 'on_load';
         }
         
         // Calculate layer_order if not provided (for new elements)
@@ -579,14 +640,17 @@
             layerOrder = maxLayerOrder + 1;
         }
         
-        // Build element data structure for page.elements dictionary
+        // Build element data structure for page.elements dictionary.
+        // Start from the existing appearance config so a later text/position save
+        // cannot drop timer trigger, delay, or other visibility settings.
         const elementData = {
             type: element.type || 'richtext',
             properties: properties,
             appearance_config: {
-                appearance_type: element.appearance_type || element.appearance_mode || 'on_load',
+                ...existingAppearance,
+                appearance_type: resolvedAppearanceType(),
                 appearance_order: appearanceOrder,
-                config: {}
+                config: { ...(existingAppearance.config || {}) }
             },
             layer_order: layerOrder, // Separate from appearance_order - controls visual layering
             is_question: element.is_question || false,
@@ -596,6 +660,17 @@
         // Save element_name directly on elementData if it exists
         if (element.element_name !== undefined) {
             elementData.element_name = element.element_name;
+        }
+
+        if (element.media_config) {
+            elementData.media_config = element.media_config;
+        } else if (existingElement && existingElement.media_config) {
+            elementData.media_config = existingElement.media_config;
+        }
+        if (element.loop !== undefined) {
+            elementData.loop = element.loop;
+        } else if (existingElement && existingElement.loop !== undefined) {
+            elementData.loop = existingElement.loop;
         }
         
         // Handle appearance config
@@ -625,17 +700,57 @@
             }
             elementData.question_config = {
                 question_type: questionType,
-                question_title: element.question_title || (element.question_config && element.question_config.question_title) || '',
-                question_correct_answer: element.question_correct_answer || (element.question_config && element.question_config.question_correct_answer) || ''
+                question_title: (element.question_title !== undefined && element.question_title !== null)
+                    ? element.question_title
+                    : ((element.question_config && element.question_config.question_title !== undefined && element.question_config.question_title !== null)
+                        ? element.question_config.question_title
+                        : ''),
+                question_correct_answer: (element.question_correct_answer !== undefined && element.question_correct_answer !== null)
+                    ? element.question_correct_answer
+                    : ((element.question_config && element.question_config.question_correct_answer !== undefined && element.question_config.question_correct_answer !== null)
+                        ? element.question_config.question_correct_answer
+                        : '')
             };
             
             if (questionType === 'radio' || questionType === 'checkbox') {
-                elementData.question_config.options = element.options || (element.question_config && element.question_config.options) || [];
+                const topOptions = Array.isArray(element.options) ? element.options : null;
+                const configOptions = (element.question_config && Array.isArray(element.question_config.options))
+                    ? element.question_config.options
+                    : null;
+                elementData.question_config.options = (topOptions && topOptions.length)
+                    ? topOptions
+                    : (configOptions || topOptions || []);
             }
             
             // Save timer_start_method for stopwatch questions
             if (questionType === 'stopwatch') {
                 elementData.question_config.timer_start_method = element.timer_start_method || (element.question_config && element.question_config.timer_start_method) || 'user';
+            }
+
+            if (questionType === 'text') {
+                elementData.question_config.anonymous_answers = !!(
+                    (element.question_config && element.question_config.anonymous_answers) ||
+                    element.anonymous_answers
+                );
+            }
+
+            if (questionType === 'image_click' || questionType === 'image') {
+                const incomingConfig = element.question_config || {};
+                const existingConfig = (existingElement && existingElement.question_config) || {};
+                if (Object.prototype.hasOwnProperty.call(incomingConfig, 'show_on_main_image') || element.show_on_main_image !== undefined) {
+                    elementData.question_config.show_on_main_image = !!(incomingConfig.show_on_main_image || element.show_on_main_image);
+                } else {
+                    elementData.question_config.show_on_main_image = !!existingConfig.show_on_main_image;
+                }
+            }
+
+            if (questionType === 'radio' || questionType === 'checkbox') {
+                const sourceId = (element.question_config && element.question_config.options_from_question_id) ||
+                    element.options_from_question_id ||
+                    '';
+                if (sourceId) {
+                    elementData.question_config.options_from_question_id = sourceId;
+                }
             }
         }
         
@@ -808,6 +923,7 @@
         ensurePageNewFormat: ensurePageNewFormat,
         getPageView: getPageView,
         getPageElements: getPageElements,
+        elementBelongsToPage: elementBelongsToPage,
         getPageGlobals: getPageGlobals,
         getViewElements: getViewElements,
         setViewBackground: setViewBackground,

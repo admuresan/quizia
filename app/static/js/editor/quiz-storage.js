@@ -10,7 +10,12 @@
     Editor.QuizStorage = {
         loadQuiz: async function(quizId) {
             try {
-                const response = await fetch(`/api/quiz/load/${encodeURIComponent(quizId)}`);
+                const response = await fetch((window.APP_BASE_PATH || '') + `/api/quiz/load/${encodeURIComponent(quizId)}`);
+                const contentType = response.headers.get('content-type') || '';
+                if (!response.ok || !contentType.includes('application/json')) {
+                    console.error('Error loading quiz:', response.status, response.statusText);
+                    return null;
+                }
                 const data = await response.json();
                 if (data.quiz) {
                     if (data.quiz.pages) {

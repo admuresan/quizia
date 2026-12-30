@@ -6,9 +6,70 @@ let currentPageIndex = 0;
 let quiz = null;
 let answers = {}; // { question_id: { participant_id: { answer, submission_time, correct, bonus_points } } }
 let participants = {}; // { participant_id: { name, avatar } }
+let scores = {};
+let lastVersion = -1;
 // Answer visibility state: { question_id: { participant_ids: [participant_id], control_answer: boolean } }
 // Store on window so it's accessible from control view renderers
 window.answerVisibility = {}; // { question_id: { visibleParticipants: Set, controlAnswerVisible: boolean } }
+window.answerOverlay = {};
+
+function isAnswerOverlayVisible(questionId) {
+    const overlay = window.answerOverlay || {};
+    return !!(overlay.visible && overlay.question_id === questionId);
+}
+window.isAnswerOverlayVisible = isAnswerOverlayVisible;
+
+function syncAnswerDisplayToggles() {
+    document.querySelectorAll('.answer-display-toggle').forEach(function (toggle) {
+        toggle.checked = isAnswerOverlayVisible(toggle.dataset.questionId);
+    });
+}
+
+function applyAnswerOverlay(overlay) {
+    const nextOverlay = overlay && overlay.visible ? overlay : {};
+    window.answerOverlay = nextOverlay;
+    if (nextOverlay.visible && nextOverlay.question_id) {
+        const questionId = nextOverlay.question_id;
+        const storedVisibility = nextOverlay.answerVisibility || {};
+        if (!window.answerVisibility[questionId]) {
+            window.answerVisibility[questionId] = {
+                visibleParticipants: new Set(),
+                controlAnswerVisible: false
+            };
+        }
+        if (Array.isArray(storedVisibility.visibleParticipantIds)) {
+            window.answerVisibility[questionId].visibleParticipants = new Set(storedVisibility.visibleParticipantIds);
+        }
+        if (storedVisibility.controlAnswerVisible !== undefined) {
+            window.answerVisibility[questionId].controlAnswerVisible = !!storedVisibility.controlAnswerVisible;
+        }
+        if (storedVisibility.showOnMainImage !== undefined) {
+            window.answerVisibility[questionId].showOnMainImage = !!storedVisibility.showOnMainImage;
+        }
+    }
+    syncAnswerDisplayToggles();
+}
+
+function applyAnswerOverlayFromData(data) {
+    if (data && Object.prototype.hasOwnProperty.call(data, 'answer_overlay')) {
+        applyAnswerOverlay(data.answer_overlay);
+        return true;
+    }
+    return false;
+}
+
+window.noteAnswerOverlayToggle = function (questionId, visible, visibility) {
+    if (visible) {
+        window.answerOverlay = {
+            visible: true,
+            question_id: questionId,
+            answerVisibility: visibility || {}
+        };
+    } else if (isAnswerOverlayVisible(questionId)) {
+        window.answerOverlay = {};
+    }
+    syncAnswerDisplayToggles();
+};
 
 document.addEventListener('DOMContentLoaded', () => {
     if (!window.roomCode) {
@@ -58,8 +119,18 @@ document.addEventListener('DOMContentLoaded', () => {
         // Load all submitted answers from server
         if (data.answers) {
             answers = data.answers;
+            confirmPendingMarksFromServer(data.answers);
+            applyPendingMarksToAnswers();
         }
+        if (data.scores) {
+            scores = data.scores;
+        }
+        if (data.version !== undefined) {
+            lastVersion = data.version;
+        }
+        applyAnswerOverlayFromData(data);
         updateNavigationButtons();
+        updateControlScores();
         loadPage();
     });
 
@@ -74,9 +145,19 @@ document.addEventListener('DOMContentLoaded', () => {
         // Update answers if provided
         if (data.answers) {
             answers = data.answers;
+            confirmPendingMarksFromServer(data.answers);
+            applyPendingMarksToAnswers();
         }
+        if (data.scores) {
+            scores = data.scores;
+        }
+        if (data.version !== undefined) {
+            lastVersion = data.version;
+        }
+        applyAnswerOverlayFromData(data);
         loadPage();
         updateNavigationButtons();
+        updateControlScores();
     });
 
     socket.on('page_changed', (data) => {
@@ -87,6 +168,7 @@ document.addEventListener('DOMContentLoaded', () => {
         if (data.quiz) {
             quiz = data.quiz;
         }
+        applyAnswerOverlayFromData(data);
         loadPage();
         updateNavigationButtons();
     });
@@ -199,8 +281,77 @@ document.addEventListener('DOMContentLoaded', () => {
     });
 
     socket.on('score_updated', (data) => {
-        // Scores updated - answer displays will update on next render
+        applyScoreSnapshot(data);
     });
+
+    function applyScoreSnapshot(data) {
+        if (!data) return;
+        if (data.version !== undefined && lastVersion >= 0 && data.version < lastVersion) {
+            return;
+        }
+        if (data.answers) {
+            answers = data.answers;
+            confirmPendingMarksFromServer(data.answers);
+            applyPendingMarksToAnswers();
+        }
+        if (data.scores) {
+            scores = data.scores;
+        }
+        if (data.participants) {
+            participants = data.participants;
+        }
+        if (data.version !== undefined) {
+            lastVersion = data.version;
+        }
+        applyAnswerOverlayFromData(data);
+        updateControlScores();
+        if (data.question_id) {
+            updateAnswerDisplay(data.question_id);
+        } else if (data.answers && quiz && quiz.pages && quiz.pages[currentPageIndex]) {
+            const page = quiz.pages[currentPageIndex];
+            Object.keys(page.elements || {}).forEach(function (elementId) {
+                if (page.elements[elementId] && page.elements[elementId].is_question) {
+                    updateAnswerDisplay(elementId);
+                }
+            });
+        }
+    }
+
+    function pollRoomState() {
+        const url = (window.APP_BASE_PATH || '') + '/api/rooms/' + encodeURIComponent(window.roomCode) + '/state';
+        fetch(url, { cache: 'no-store', credentials: 'same-origin' })
+            .then(function (res) {
+                if (res.status === 404) {
+                    alert('Quiz has ended or is no longer running.');
+                    (window.top || window).location.href = (window.APP_BASE_PATH || '') + '/quizmaster';
+                    return null;
+                }
+                return res.ok ? res.json() : null;
+            })
+            .then(function (data) {
+                if (!data) return;
+                if (data.version === lastVersion && lastVersion >= 0) return;
+                applyAnswerOverlayFromData(data);
+                applyScoreSnapshot(data);
+                if (data.visibility) {
+                    Object.keys(data.visibility).forEach(function (elementId) {
+                        updateElementToggle(elementId, data.visibility[elementId]);
+                    });
+                }
+                if (data.media_playing && window.MediaControlManager) {
+                    Object.keys(data.media_playing).forEach(function (elementId) {
+                        window.MediaControlManager.setMediaState(elementId, !!data.media_playing[elementId]);
+                    });
+                }
+                if (data.current_page !== undefined && data.current_page !== currentPageIndex) {
+                    socket.emit('quizmaster_join_control', { room_code: window.roomCode });
+                }
+            })
+            .catch(function (err) {
+                console.warn('[Control] State poll error:', err);
+            });
+    }
+    setInterval(pollRoomState, 2500);
     
     socket.on('quiz_ended', (data) => {
         alert('Quiz has ended!');
@@ -208,12 +359,12 @@ document.addEventListener('DOMContentLoaded', () => {
     
     socket.on('error', (data) => {
         console.error('Socket error:', data);
-        if (data.message) {
+        if (data && data.message) {
             alert('Error: ' + data.message);
             // If access denied, redirect to quizmaster dashboard
             if (data.message.includes('Access denied') || data.message.includes('access denied')) {
                 setTimeout(() => {
-                    window.location.href = (window.APP_BASE_PATH || '') + '/quizmaster';
+                    (window.top || window).location.href = (window.APP_BASE_PATH || '') + '/quizmaster';
                 }, 2000);
             }
         }
@@ -252,6 +403,29 @@ document.addEventListener('DOMContentLoaded', () => {
         updateElementToggle(elementId, visible);
     });
     
+    socket.on('answer_display_toggle', (data) => {
+        if (data && data.version !== undefined) {
+            lastVersion = data.version;
+        }
+        if (data && data.answer_overlay !== undefined) {
+            applyAnswerOverlay(data.answer_overlay);
+        } else if (data) {
+            applyAnswerOverlay(data.visible ? {
+                visible: true,
+                question_id: data.question_id,
+                answerVisibility: data.answerVisibility || {}
+            } : {});
+        }
+        if (quiz && quiz.pages && quiz.pages[currentPageIndex]) {
+            const page = quiz.pages[currentPageIndex];
+            Object.keys(page.elements || {}).forEach(function (elementId) {
+                if (page.elements[elementId] && page.elements[elementId].is_question) {
+                    updateAnswerDisplay(elementId);
+                }
+            });
+        }
+    });
+
     socket.on('element_media_control', (data) => {
         // Update media play/pause state when changed
         const elementId = data.element_id;
@@ -266,18 +440,22 @@ document.addEventListener('DOMContentLoaded', () => {
     // Control initializes visibility from room data on load, and only updates via user toggles
 
     // Navigation buttons
-    document.getElementById('prev-page-btn')?.addEventListener('click', () => {
+    let navigateLocked = false;
+    function navigateQuiz(direction) {
+        if (navigateLocked) return;
+        navigateLocked = true;
         socket.emit('quizmaster_navigate', {
             room_code: window.roomCode,
-            direction: 'prev'
+            direction: direction
         });
+        setTimeout(function () { navigateLocked = false; }, 400);
+    }
+    document.getElementById('prev-page-btn')?.addEventListener('click', () => {
+        navigateQuiz('prev');
     });
 
     document.getElementById('next-page-btn')?.addEventListener('click', () => {
-        socket.emit('quizmaster_navigate', {
-            room_code: window.roomCode,
-            direction: 'next'
-        });
+        navigateQuiz('next');
     });
 
     // Rerender button
@@ -310,20 +488,14 @@ document.addEventListener('DOMContentLoaded', () => {
                 element_id: elementId,
                 action: 'pause'
             });
-        } else if (e.target.classList.contains('save-answer-btn')) {
-            const participantId = e.target.dataset.participantId;
-            const questionId = e.target.dataset.questionId;
-            const row = document.getElementById(`answer-${participantId}-${questionId}`);
-            if (row) {
-                const correctCheck = row.querySelector('.correct-checkbox');
-                const bonusInput = row.querySelector('.bonus-points-input');
-                saveAnswerMark(participantId, questionId, correctCheck.checked, parseInt(bonusInput.value) || 0);
-            }
         }
     });
 });
 
 function loadPage() {
+    flushPendingMarkSaves();
+    applyPendingMarksToAnswers();
+    const bonusFocus = captureBonusFocus();
     const canvas = document.getElementById('control-canvas');
     
     if (!canvas || !quiz || !quiz.pages) {
@@ -592,7 +764,8 @@ function loadPage() {
                     const allParticipantIds = Object.keys(participants || {});
                     window.answerVisibility[questionViewElement.id] = {
                         visibleParticipants: new Set(allParticipantIds),
-                        controlAnswerVisible: false
+                        controlAnswerVisible: false,
+                        showOnMainImage: !!(questionElement && questionElement.question_config && questionElement.question_config.show_on_main_image)
                     };
                 }
         
@@ -641,6 +814,7 @@ function loadPage() {
             roomCode: window.roomCode
         });
     }
+    restoreBonusFocus(bonusFocus);
 }
 
 function updateAnswerDisplay(questionId) {
@@ -649,6 +823,9 @@ function updateAnswerDisplay(questionId) {
         console.warn('[Control] Cannot update answer display: missing quiz or page');
         return;
     }
+    flushPendingMarkSaves();
+    applyPendingMarksToAnswers();
+    const bonusFocus = captureBonusFocus();
     
     const page = quiz.pages[currentPageIndex];
     console.log('[Control] updateAnswerDisplay called for question:', questionId, 'on page:', currentPageIndex);
@@ -698,7 +875,7 @@ function updateAnswerDisplay(questionId) {
     }
     
     // Find answer display element (same logic as loadPage)
-    answerDisplay = controlElements.find(el => 
+    const answerDisplay = controlElements.find(el => 
         el.type === 'answer_display' && el.parent_id === questionViewElement.id
     );
     
@@ -779,7 +956,8 @@ function updateAnswerDisplay(questionId) {
         const allParticipantIds = Object.keys(participants || {});
         window.answerVisibility[questionViewElement.id] = {
             visibleParticipants: new Set(allParticipantIds),
-            controlAnswerVisible: false
+            controlAnswerVisible: false,
+            showOnMainImage: !!(questionElement && questionElement.question_config && questionElement.question_config.show_on_main_image)
         };
     }
     
@@ -812,6 +990,7 @@ function updateAnswerDisplay(questionId) {
     } catch (error) {
         console.error('[Control] Error rendering answer display:', error);
     }
+    restoreBonusFocus(bonusFocus);
 }
 
 function updateNavigationButtons() {
@@ -834,22 +1013,135 @@ function updateNavigationButtons() {
     }
 }
 
-function saveAnswerMark(participantId, questionId, correct, bonusPoints) {
+function updateControlScores() {
+    let el = document.getElementById('control-scores');
+    if (!el) {
+        const header = document.querySelector('.control-header');
+        if (!header) return;
+        el = document.createElement('div');
+        el.id = 'control-scores';
+        el.style.cssText = 'font-size: 0.95rem; color: #333; margin-left: 1rem;';
+        header.appendChild(el);
+    }
+    const rows = Object.keys(participants || {}).map(function (pid) {
+        const name = (participants[pid] && participants[pid].name) || pid;
+        const score = scores[pid] || 0;
+        return name + ': ' + score;
+    }).sort();
+    el.textContent = rows.length ? ('Scores — ' + rows.join(' · ')) : 'Scores — none yet';
+}
+
+const pendingMarks = {};
+
+function markKey(participantId, questionId) {
+    return questionId + ':' + participantId;
+}
+
+function applyPendingMarksToAnswers() {
+    Object.keys(pendingMarks).forEach(function (key) {
+        const pending = pendingMarks[key];
+        if (!answers[pending.questionId] || !answers[pending.questionId][pending.participantId]) {
+            return;
+        }
+        answers[pending.questionId][pending.participantId].correct = pending.correct;
+        answers[pending.questionId][pending.participantId].bonus_points = pending.bonus_points;
+        answers[pending.questionId][pending.participantId].marked = true;
+    });
+}
+
+function confirmPendingMarksFromServer(serverAnswers) {
+    if (!serverAnswers) return;
+    Object.keys(pendingMarks).forEach(function (key) {
+        const pending = pendingMarks[key];
+        if (pending.timer) return;
+        const saved = serverAnswers[pending.questionId] && serverAnswers[pending.questionId][pending.participantId];
+        if (!saved) return;
+        const savedBonus = Math.max(0, parseInt(saved.bonus_points, 10) || 0);
+        if (!!saved.correct === pending.correct && savedBonus === pending.bonus_points) {
+            delete pendingMarks[key];
+        }
+    });
+}
+
+function emitMark(pending) {
+    if (!pending) return;
     socket.emit('quizmaster_mark_answer', {
         room_code: window.roomCode,
-        participant_id: participantId,
-        question_id: questionId,
-        correct: correct,
-        bonus_points: bonusPoints
+        participant_id: pending.participantId,
+        question_id: pending.questionId,
+        correct: pending.correct,
+        bonus_points: pending.bonus_points
     });
-    
-    // Update local answer data
-    if (!answers[questionId]) {
-        answers[questionId] = {};
+}
+
+function flushPendingMarkSaves() {
+    Object.keys(pendingMarks).forEach(function (key) {
+        const pending = pendingMarks[key];
+        if (pending.timer) {
+            clearTimeout(pending.timer);
+            pending.timer = null;
+            emitMark(pending);
+        }
+    });
+}
+
+function captureBonusFocus() {
+    const active = document.activeElement;
+    if (!active || !active.classList || !active.classList.contains('bonus-points-input')) {
+        return null;
     }
-    if (!answers[questionId][participantId]) {
-        answers[questionId][participantId] = {};
+    return {
+        participantId: active.dataset.participantId,
+        questionId: active.dataset.questionId,
+        value: active.value,
+        start: active.selectionStart,
+        end: active.selectionEnd
+    };
+}
+
+function restoreBonusFocus(state) {
+    if (!state) return;
+    const input = document.querySelector('.bonus-points-input[data-participant-id="' + state.participantId + '"][data-question-id="' + state.questionId + '"]');
+    if (!input) return;
+    input.value = state.value;
+    input.focus();
+    try {
+        if (state.start !== null && state.start !== undefined) {
+            input.setSelectionRange(state.start, state.end);
+        }
+    } catch (e) {}
+}
+
+function saveAnswerMark(participantId, questionId, correct, bonusPoints, options) {
+    options = options || {};
+    if (!answers[questionId] || !answers[questionId][participantId]) {
+        return;
     }
-    answers[questionId][participantId].correct = correct;
-    answers[questionId][participantId].bonus_points = bonusPoints;
+    const bonus = Math.max(0, parseInt(bonusPoints, 10) || 0);
+    const key = markKey(participantId, questionId);
+    answers[questionId][participantId].correct = !!correct;
+    answers[questionId][participantId].bonus_points = bonus;
+    answers[questionId][participantId].marked = true;
+
+    if (!pendingMarks[key]) {
+        pendingMarks[key] = {
+            participantId: participantId,
+            questionId: questionId
+        };
+    }
+    pendingMarks[key].correct = !!correct;
+    pendingMarks[key].bonus_points = bonus;
+
+    if (pendingMarks[key].timer) {
+        clearTimeout(pendingMarks[key].timer);
+        pendingMarks[key].timer = null;
+    }
+    if (options.debounce) {
+        pendingMarks[key].timer = setTimeout(function () {
+            pendingMarks[key].timer = null;
+            emitMark(pendingMarks[key]);
+        }, 250);
+        return;
+    }
+    emitMark(pendingMarks[key]);
 }

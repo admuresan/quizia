@@ -3,7 +3,17 @@
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
-    <script>window.APP_BASE_PATH = "{{ request.script_root or '' }}";</script>
+    <script>
+    window.APP_BASE_PATH = "{{ request.script_root or '' }}";
+    window.appUrl = function(path) {
+        if (!path) return window.APP_BASE_PATH || '/';
+        if (/^(https?:|blob:|data:)/i.test(path)) return path;
+        var base = window.APP_BASE_PATH || '';
+        if (path.charAt(0) !== '/') path = '/' + path;
+        if (base && (path === base || path.indexOf(base + '/') === 0)) return path;
+        return base + path;
+    };
+    </script>
     <title>{% block title %}Quizia{% endblock %}</title>
     <!-- Tab shortcut / favicon -->
     <link rel="icon" type="image/png" href="{{ url_for('main.quizia_icon') }}">

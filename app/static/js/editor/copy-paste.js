@@ -8,6 +8,9 @@
     
     Editor.CopyPaste = {
         copiedElement: null,
+        copiedDisplayConfig: null,
+        copiedPage: null,
+        copiedPageIndex: null,
         lastCopiedType: null, // 'element' or 'image'
         lastCopiedTimestamp: 0, // Timestamp of last copy operation
         clipboardImageDetectedAt: 0, // Timestamp when we last detected an image in clipboard
@@ -42,6 +45,8 @@
             // Deep clone the element data (only from page.elements, not view configs)
             const elementData = page.elements[element.id];
             this.copiedElement = JSON.parse(JSON.stringify(elementData));
+            this.copiedPage = page;
+            this.copiedPageIndex = currentPageIndex;
             
             // Track that an element was copied
             this.lastCopiedType = 'element';
@@ -53,18 +58,23 @@
                 timestamp: this.lastCopiedTimestamp
             });
             
-            // Only store display view config for width/height reference
-            // We don't copy other view configs - they will be generated fresh
+            // Store display position and size so a paste onto another page can keep the same place.
+            // Other view configs are generated fresh.
             this.copiedDisplayConfig = null;
-            if (page.views && page.views.display && page.views.display.local_element_configs) {
-                const displayConfig = page.views.display.local_element_configs[element.id];
-                if (displayConfig && displayConfig.config) {
-                    this.copiedDisplayConfig = {
-                        width: displayConfig.config.width,
-                        height: displayConfig.config.height,
-                        rotation: displayConfig.config.rotation
-                    };
-                }
+            const displayConfig = page.views && page.views.display && page.views.display.local_element_configs
+                ? page.views.display.local_element_configs[element.id]
+                : null;
+            const config = displayConfig && displayConfig.config ? displayConfig.config : null;
+            const sourceX = config && config.x !== undefined ? config.x : element.x;
+            const sourceY = config && config.y !== undefined ? config.y : element.y;
+            if (config || sourceX !== undefined || sourceY !== undefined) {
+                this.copiedDisplayConfig = {
+                    x: sourceX !== undefined ? sourceX : 0,
+                    y: sourceY !== undefined ? sourceY : 0,
+                    width: config && config.width !== undefined ? config.width : element.width,
+                    height: config && config.height !== undefined ? config.height : element.height,
+                    rotation: config && config.rotation !== undefined ? config.rotation : element.rotation
+                };
             }
             
             return true;
@@ -92,12 +102,22 @@
             // Reconstruct element object from copied elementData
             // setPageElement expects properties at top level, not nested in properties object
             const copiedElementData = this.copiedElement;
+            const sourcePageIndex = this.copiedPage ? currentQuiz.pages.indexOf(this.copiedPage) : -1;
+            const pasteOnDifferentPage = sourcePageIndex >= 0
+                ? page !== this.copiedPage
+                : (this.copiedPageIndex !== null && currentPageIndex !== this.copiedPageIndex);
+            const pasteX = pasteOnDifferentPage && this.copiedDisplayConfig && this.copiedDisplayConfig.x !== undefined
+                ? this.copiedDisplayConfig.x
+                : x;
+            const pasteY = pasteOnDifferentPage && this.copiedDisplayConfig && this.copiedDisplayConfig.y !== undefined
+                ? this.copiedDisplayConfig.y
+                : y;
             const newElement = {
                 id: `element-${Date.now()}`,
                 type: copiedElementData.type || 'richtext',
                 view: 'display',
-                x: x,
-                y: y,
+                x: pasteX,
+                y: pasteY,
                 is_question: false, // Always set to false when pasting, even if original was a question
                 visible: true,
                 rotation: 0
@@ -106,6 +126,12 @@
             // Copy element_name if it exists
             if (copiedElementData.element_name !== undefined) {
                 newElement.element_name = copiedElementData.element_name;
+            }
+            if (copiedElementData.media_config) {
+                newElement.media_config = JSON.parse(JSON.stringify(copiedElementData.media_config));
+            }
+            if (copiedElementData.loop !== undefined) {
+                newElement.loop = copiedElementData.loop;
             }
             
             // Copy all properties from elementData.properties to top level
@@ -123,7 +149,7 @@
             if (copiedElementData.appearance_config) {
                 const appearanceConfig = copiedElementData.appearance_config;
                 newElement.appearance_type = appearanceConfig.appearance_type || 'on_load';
-                newElement.appearance_order = appearanceConfig.appearance_order || 1;
+                // Leave appearance_order unset so the pasted element is added at the end of the visibility list.
                 if (appearanceConfig.config) {
                     if (appearanceConfig.config.delay !== undefined) {
                         newElement.appearance_delay = appearanceConfig.config.delay;

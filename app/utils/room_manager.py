@@ -5,10 +5,9 @@ Handles quiz room creation, expiration, and participant management.
 import string
 import random
 import time
-import json
-from datetime import datetime, timedelta
 from threading import Lock
 from pathlib import Path
+from app.utils.file_utils import read_json, write_json_atomic
 
 # In-memory storage for active rooms
 rooms = {}
@@ -43,8 +42,7 @@ def _save_room_state(room_code, room_data):
             else:
                 room_copy[key] = value
         
-        with open(file_path, 'w', encoding='utf-8') as f:
-            json.dump(room_copy, f, indent=2, default=str)
+        write_json_atomic(file_path, room_copy)
     except Exception as e:
         # Log error but don't fail - persistence is best effort
         print(f"Warning: Failed to save room {room_code}: {e}")
@@ -56,8 +54,9 @@ def _load_room_state(room_code):
         if not file_path.exists():
             return None
         
-        with open(file_path, 'r', encoding='utf-8') as f:
-            room_data = json.load(f)
+        room_data = read_json(file_path, default=None)
+        if not room_data:
+            return None
         
         # Restore socket_id fields (set to None, will be updated when participants reconnect)
         if 'participants' in room_data:
@@ -90,6 +89,20 @@ def generate_room_code():
                 if not _get_room_file_path(code).exists():
                     return code
 
+def prepare_quiz_for_session(quiz):
+    """Set initial element visibility for a newly started quiz session."""
+    for page in quiz.get('pages', []):
+        if page.get('elements'):
+            for element_data in page['elements'].values():
+                appearance_config = element_data.get('appearance_config', {})
+                appearance_type = appearance_config.get('appearance_type', 'on_load')
+                if appearance_type in ('control', 'timer'):
+                    element_data['appearance_visible'] = False
+                else:
+                    element_data['appearance_visible'] = True
+    return quiz
+
+
 def create_room(quiz_id, quiz_name, quiz_data, quizmaster_username):
     """Create a new quiz room."""
     room_code = generate_room_code()
@@ -105,12 +118,14 @@ def create_room(quiz_id, quiz_name, quiz_data, quizmaster_username):
         'current_page': 0,
         'page_start_time': time.time(),
         'question_start_times': {},  # Track when each question becomes visible
+        'stopwatch_started': {},
         'participants': {},
         'answers': {},
         'scores': {},
         'state': {},
         'ended': False,
-        'public': False  # Mark run as public (available for future use)
+        'public': False,  # Mark run as public (available for future use)
+        'version': 1
     }
     
     with rooms_lock:
@@ -124,7 +139,16 @@ def get_room(room_code):
     """Get a room by code. Returns None if not found or expired."""
     with rooms_lock:
         if room_code not in rooms:
-            return None
+            restored = _load_room_state(room_code)
+            if not restored or restored.get('ended', False):
+                return None
+            last_activity = restored.get('last_activity', 0)
+            if time.time() - last_activity > ROOM_EXPIRATION:
+                _delete_room_file(room_code)
+                return None
+            if 'version' not in restored:
+                restored['version'] = 1
+            rooms[room_code] = restored
         
         room = rooms[room_code]
         
@@ -252,11 +276,12 @@ def get_running_rooms_for_quizmaster(quizmaster_username):
     """Get all running (non-ended) rooms for a specific quizmaster."""
     current_time = time.time()
     running_rooms = []
+    expired_codes = []
     
     with rooms_lock:
         for code, room in rooms.items():
             # Check if room belongs to this quizmaster and is not ended
-            if room.get('quizmaster') == quizmaster_username and not room.get('ended', False):
+            if room.get('quizmaster') == quizmaster_username and not room.get('ended', False) and not room.get('preview'):
                 # Check if room is still active (not expired)
                 if current_time - room['last_activity'] <= ROOM_EXPIRATION:
                     running_rooms.append({
@@ -269,9 +294,11 @@ def get_running_rooms_for_quizmaster(quizmaster_username):
                         'public': room.get('public', False)
                     })
                 else:
-                    # Room expired - mark as ended and delete file
-                    room['ended'] = True
-                    _delete_room_file(code)
+                    expired_codes.append(code)
+        for code in expired_codes:
+            rooms[code]['ended'] = True
+            del rooms[code]
+            _delete_room_file(code)
     
     return running_rooms
 
@@ -279,6 +306,7 @@ def get_public_rooms():
     """Get all public running (non-ended) rooms."""
     current_time = time.time()
     public_rooms = []
+    expired_codes = []
     
     with rooms_lock:
         for code, room in rooms.items():
@@ -300,9 +328,12 @@ def get_public_rooms():
                         'participant_count': len(room.get('participants', {}))
                     })
                 else:
-                    # Room expired - mark as ended and delete file
-                    room['ended'] = True
-                    _delete_room_file(code)
+                    expired_codes.append(code)
+        for code in expired_codes:
+            if code in rooms:
+                rooms[code]['ended'] = True
+                del rooms[code]
+            _delete_room_file(code)
     
     return public_rooms
 
@@ -355,6 +386,8 @@ def restore_rooms():
             # If public exists in saved data, it will be preserved as-is
             if 'public' not in room_data:
                 room_data['public'] = False
+            if 'version' not in room_data:
+                room_data['version'] = 1
             
             # Restore room to memory (preserves all fields including public status)
             rooms[room_code] = room_data
@@ -367,4 +400,71 @@ def save_room_state_now(room_code):
     with rooms_lock:
         if room_code in rooms:
             _save_room_state(room_code, rooms[room_code])
+
+
+def bump_version(room_code):
+    """Increment persisted room version and save. Returns the new version."""
+    with rooms_lock:
+        room = rooms.get(room_code)
+        if not room:
+            return 0
+        room['version'] = int(room.get('version', 0) or 0) + 1
+        room['last_activity'] = time.time()
+        _save_room_state(room_code, room)
+        return room['version']
+
+
+def public_participants(room):
+    """Return participant names/avatars without socket ids."""
+    return {
+        pid: {'name': p.get('name'), 'avatar': p.get('avatar')}
+        for pid, p in (room.get('participants') or {}).items()
+    }
+
+
+def _current_page_elements(room):
+    pages = (room.get('quiz') or {}).get('pages', [])
+    idx = room.get('current_page', 0)
+    if idx >= len(pages):
+        return {}
+    return pages[idx].get('elements') or {}
+
+
+def build_room_snapshot(room, include_answers=False, include_quiz=False):
+    """Build a client snapshot from the live room. Server is the source of truth."""
+    overlay = room.get('answer_overlay') or {}
+    elements = _current_page_elements(room)
+    visibility = {}
+    media_playing = {}
+    for element_id, element in elements.items():
+        if 'appearance_visible' in element:
+            visibility[element_id] = element.get('appearance_visible')
+        if (element.get('type') in ['audio', 'video', 'counter'] or
+                element.get('media_type') in ['audio', 'video']):
+            media_playing[element_id] = bool(element.get('media_playing'))
+
+    snapshot = {
+        'room_code': room.get('code'),
+        'version': int(room.get('version', 0) or 0),
+        'current_page': room.get('current_page', 0),
+        'scores': room.get('scores', {}),
+        'participants': public_participants(room),
+        'ended': bool(room.get('ended', False)),
+        'running': not bool(room.get('ended', False)),
+        'visibility': visibility,
+        'media_playing': media_playing,
+        'stopwatch_started': room.get('stopwatch_started') or {},
+        'answer_overlay': overlay if include_answers else {
+            'visible': bool(overlay.get('visible')),
+            'question_id': overlay.get('question_id'),
+        },
+    }
+    if include_answers:
+        snapshot['answers'] = room.get('answers', {})
+    if include_quiz:
+        snapshot['quiz'] = room.get('quiz', {})
+        pages = (room.get('quiz') or {}).get('pages', [])
+        idx = room.get('current_page', 0)
+        snapshot['page'] = pages[idx] if idx < len(pages) else None
+    return snapshot
 

@@ -56,7 +56,7 @@ QuestionTypes.Text.ControlView = (function() {
         toggleSwitch.type = 'checkbox';
         toggleSwitch.className = 'answer-display-toggle';
         toggleSwitch.dataset.questionId = questionId;
-        toggleSwitch.checked = false; // Default off
+        toggleSwitch.checked = !!(window.isAnswerOverlayVisible && window.isAnswerOverlayVisible(questionId));
         
         toggleLabel.htmlFor = toggleSwitch.id = `toggle-${questionId}`;
         toggleContainer.appendChild(toggleLabel);
@@ -81,13 +81,20 @@ QuestionTypes.Text.ControlView = (function() {
             if (!window.socket) {
                 return;
             }
-            // Only update if the toggle switch is checked (display is showing)
-            if (toggleSwitch.checked) {
+            // Only update if answers are currently showing on the display
+            if (toggleSwitch.checked || (window.isAnswerOverlayVisible && window.isAnswerOverlayVisible(questionId))) {
                 const visibility = window.answerVisibility[questionId] || {
                     visibleParticipants: new Set(Object.keys(participants || {})),
                     controlAnswerVisible: false
                 };
                 
+                const answerVisibility = {
+                    visibleParticipantIds: Array.from(visibility.visibleParticipants),
+                    controlAnswerVisible: visibility.controlAnswerVisible
+                };
+                if (window.noteAnswerOverlayToggle) {
+                    window.noteAnswerOverlayToggle(questionId, true, answerVisibility);
+                }
                 window.socket.emit('quizmaster_toggle_answer_display', {
                     room_code: window.roomCode,
                     question_id: questionId,
@@ -96,10 +103,7 @@ QuestionTypes.Text.ControlView = (function() {
                     participants: participants,
                     questionTitle: questionTitle,
                     answerType: answerType,
-                    answerVisibility: {
-                        visibleParticipantIds: Array.from(visibility.visibleParticipants),
-                        controlAnswerVisible: visibility.controlAnswerVisible
-                    },
+                    answerVisibility: answerVisibility,
                     correctAnswer: correctAnswer
                 });
             }
@@ -117,6 +121,13 @@ QuestionTypes.Text.ControlView = (function() {
                 controlAnswerVisible: false
             };
             
+            const answerVisibility = {
+                visibleParticipantIds: Array.from(visibility.visibleParticipants),
+                controlAnswerVisible: visibility.controlAnswerVisible
+            };
+            if (window.noteAnswerOverlayToggle) {
+                window.noteAnswerOverlayToggle(questionId, toggleSwitch.checked, answerVisibility);
+            }
             window.socket.emit('quizmaster_toggle_answer_display', {
                 room_code: window.roomCode,
                 question_id: questionId,
@@ -125,10 +136,7 @@ QuestionTypes.Text.ControlView = (function() {
                 participants: participants,
                 questionTitle: questionTitle,
                 answerType: answerType,
-                answerVisibility: {
-                    visibleParticipantIds: Array.from(visibility.visibleParticipants),
-                    controlAnswerVisible: visibility.controlAnswerVisible
-                },
+                answerVisibility: answerVisibility,
                 correctAnswer: correctAnswer
             });
         });
@@ -261,6 +269,9 @@ QuestionTypes.Text.ControlView = (function() {
                     correctToggle.style.color = '#999';
                     correctToggle.style.opacity = '0.4';
                 }
+                if (onMarkAnswer) {
+                    onMarkAnswer(participantId, questionId, correctCheck.checked, parseInt(bonusInput.value, 10) || 0);
+                }
             };
             
             correctToggle.addEventListener('click', toggleCorrect);
@@ -293,29 +304,22 @@ QuestionTypes.Text.ControlView = (function() {
             if (!answerData) {
                 bonusInput.style.opacity = '0.5';
             }
+            const syncBonus = (debounce) => {
+                if (!answerData || !onMarkAnswer) return;
+                onMarkAnswer(
+                    participantId,
+                    questionId,
+                    correctCheck.checked,
+                    parseInt(bonusInput.value, 10) || 0,
+                    { debounce: !!debounce }
+                );
+            };
+            bonusInput.addEventListener('input', () => syncBonus(true));
+            bonusInput.addEventListener('change', () => syncBonus(false));
+            bonusInput.addEventListener('blur', () => syncBonus(false));
             bonusContainer.appendChild(bonusInput);
             
             singleRow.appendChild(bonusContainer);
-            
-            // Save button with floppy icon
-            const saveBtn = document.createElement('button');
-            saveBtn.textContent = '💾';
-            saveBtn.className = 'save-answer-btn';
-            saveBtn.dataset.participantId = participantId;
-            saveBtn.dataset.questionId = questionId;
-            saveBtn.style.cssText = 'padding: 0.1rem 0.4rem; background: #2196F3; color: white; border: none; border-radius: 3px; cursor: pointer; font-size: 0.9rem; font-weight: 500; flex-shrink: 0; display: flex; align-items: center; justify-content: center;';
-            saveBtn.title = 'Save';
-            saveBtn.disabled = !answerData;
-            if (!answerData) {
-                saveBtn.style.opacity = '0.5';
-                saveBtn.style.cursor = 'not-allowed';
-            }
-            if (onMarkAnswer && answerData) {
-                saveBtn.onclick = () => {
-                    onMarkAnswer(participantId, questionId, correctCheck.checked, parseInt(bonusInput.value) || 0);
-                };
-            }
-            singleRow.appendChild(saveBtn);
             
             answerRow.appendChild(singleRow);
             answersList.appendChild(answerRow);

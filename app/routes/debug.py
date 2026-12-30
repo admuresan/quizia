@@ -1,7 +1,7 @@
 """
 Debug routes for diagnosing TV display issues.
 """
-from flask import Blueprint, jsonify
+from flask import Blueprint, jsonify, session
 from app.utils.room_manager import get_room
 
 bp = Blueprint('debug', __name__)
@@ -9,6 +9,8 @@ bp = Blueprint('debug', __name__)
 @bp.route('/api/debug/room/<room_code>')
 def debug_room(room_code):
     """Debug endpoint to check room status."""
+    if not session.get('is_quizmaster'):
+        return jsonify({'error': 'Unauthorized'}), 401
     room = get_room(room_code)
     if not room:
         return jsonify({

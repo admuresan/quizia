@@ -17,11 +17,23 @@
             
             closeBtn.addEventListener('click', () => {
                 modal.style.display = 'none';
+                if (window.ImageUrlModal && window.ImageUrlModal.close) {
+                    window.ImageUrlModal.close();
+                }
+                if (window.VideoUrlModal && window.VideoUrlModal.close) {
+                    window.VideoUrlModal.close();
+                }
             });
             
             modal.addEventListener('click', (e) => {
                 if (e.target === modal) {
                     modal.style.display = 'none';
+                    if (window.ImageUrlModal && window.ImageUrlModal.close) {
+                        window.ImageUrlModal.close();
+                    }
+                    if (window.VideoUrlModal && window.VideoUrlModal.close) {
+                        window.VideoUrlModal.close();
+                    }
                 }
             });
             
@@ -90,6 +102,30 @@
                     this.filterMedia(e.target.value);
                 });
             }
+
+            const groupBy = document.getElementById('media-group-by');
+            if (window.MediaGroup && groupBy) {
+                window.MediaGroup.bindDropdown(groupBy, () => {
+                    const currentSearch = document.getElementById('media-search-input');
+                    this.filterMedia(currentSearch ? currentSearch.value : '');
+                });
+            }
+
+            if (window.ImageUrlModal && window.ImageUrlModal.init) {
+                window.ImageUrlModal.init(() => {
+                    this.loadMediaForTab('images');
+                });
+            }
+            if (window.ImagePasteModal && window.ImagePasteModal.init) {
+                window.ImagePasteModal.init(() => {
+                    this.loadMediaForTab('images');
+                });
+            }
+            if (window.VideoUrlModal && window.VideoUrlModal.init) {
+                window.VideoUrlModal.init(() => {
+                    this.loadMediaForTab('video');
+                });
+            }
         },
 
         open: function(callback, defaultTab = 'images') {
@@ -103,6 +139,10 @@
                 const searchInput = document.getElementById('media-search-input');
                 if (searchInput) {
                     searchInput.value = '';
+                }
+                const groupBy = document.getElementById('media-group-by');
+                if (window.MediaGroup && window.MediaGroup.restoreDropdown) {
+                    window.MediaGroup.restoreDropdown(groupBy);
                 }
                 // Activate the default tab
                 const tabs = document.querySelectorAll('.modal-tab');
@@ -144,14 +184,20 @@
                     video: ['mp4', 'webm']
                 };
                 
+                const matchesTab = (f) => {
+                    if (tabType === 'video' && f.source === 'link' && (f.media_type === 'video' || !f.media_type)) {
+                        return true;
+                    }
+                    const ext = (f.filename || '').split('.').pop().toLowerCase();
+                    return fileTypes[tabType].includes(ext);
+                };
+
                 const myMedia = data.files.filter(f => {
-                    const ext = f.filename.split('.').pop().toLowerCase();
-                    return f.creator === currentUsername && fileTypes[tabType].includes(ext);
+                    return f.creator === currentUsername && matchesTab(f);
                 });
                 
                 const publicMedia = data.files.filter(f => {
-                    const ext = f.filename.split('.').pop().toLowerCase();
-                    return f.public && f.creator !== currentUsername && fileTypes[tabType].includes(ext);
+                    return f.public && f.creator !== currentUsername && matchesTab(f);
                 });
                 
                 // Store media data for filtering
@@ -201,15 +247,17 @@
                 noResults.style.cssText = 'padding: 1rem; text-align: center; color: #666;';
                 myList.appendChild(noResults);
             } else {
-                filteredMy.forEach(file => {
-                    const item = this.createMediaItem(file, tabType);
-                    myList.appendChild(item);
-                });
-                
-                filteredPublic.forEach(file => {
-                    const item = this.createMediaItem(file, tabType);
-                    publicList.appendChild(item);
-                });
+                const renderList = (listEl, files) => {
+                    if (window.MediaGroup && window.MediaGroup.renderGroups) {
+                        window.MediaGroup.renderGroups(listEl, files, (file) => this.createMediaItem(file, tabType));
+                    } else {
+                        files.forEach(file => {
+                            listEl.appendChild(this.createMediaItem(file, tabType));
+                        });
+                    }
+                };
+                renderList(myList, filteredMy);
+                renderList(publicList, filteredPublic);
             }
         },
 
@@ -223,17 +271,35 @@
             
             if (tabType === 'images') {
                 const img = document.createElement('img');
-                img.src = `/api/media/serve/${file.filename}`;
+                img.src = (window.appUrl || function(path) { return (window.APP_BASE_PATH || '') + path; })(`/api/media/serve/${file.filename}`);
                 img.style.width = '50px';
                 img.style.height = '50px';
                 img.style.objectFit = 'cover';
                 img.style.borderRadius = '4px';
                 item.appendChild(img);
             } else if (tabType === 'video') {
-                const icon = document.createElement('div');
-                icon.innerHTML = '▶';
-                icon.style.fontSize = '24px';
-                item.appendChild(icon);
+                if (file.source === 'link' && window.VideoLinks) {
+                    const parsed = window.VideoLinks.parse(file.url || '');
+                    if (parsed.thumbnailUrl) {
+                        const img = document.createElement('img');
+                        img.src = parsed.thumbnailUrl;
+                        img.style.width = '50px';
+                        img.style.height = '50px';
+                        img.style.objectFit = 'cover';
+                        img.style.borderRadius = '4px';
+                        item.appendChild(img);
+                    } else {
+                        const icon = document.createElement('div');
+                        icon.innerHTML = '▶';
+                        icon.style.fontSize = '24px';
+                        item.appendChild(icon);
+                    }
+                } else {
+                    const icon = document.createElement('div');
+                    icon.innerHTML = '▶';
+                    icon.style.fontSize = '24px';
+                    item.appendChild(icon);
+                }
             } else if (tabType === 'audio') {
                 const icon = document.createElement('div');
                 icon.innerHTML = '🔊';
@@ -259,8 +325,9 @@
                     try {
                         mediaModalCallback({
                             media_type: mediaType,
-                            url: `/api/media/serve/${file.filename}`,
-                            filename: file.filename
+                            url: file.source === 'link' ? file.url : (window.appUrl || function(path) { return (window.APP_BASE_PATH || '') + path; })(`/api/media/serve/${file.filename}`),
+                            filename: file.filename,
+                            source: file.source || 'file'
                         });
                     } catch (error) {
                         console.error('Error in media modal callback:', error);

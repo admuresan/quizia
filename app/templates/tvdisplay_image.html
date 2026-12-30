@@ -45,14 +45,15 @@
     </style>
 </head>
 <body>
-    <img id="display-image" src="/api/tvdisplay/image/{{ room_code }}" alt="Quiz Display" />
+    <img id="display-image" src="{{ (request.script_root or '') + '/api/tvdisplay/image/' + room_code }}" alt="Quiz Display" />
     
     <script>
         // TV Display - Only refreshes when visibility changes (version check)
         (function() {
             var roomCode = '{{ room_code }}';
-            var imageUrl = '/api/tvdisplay/image/' + roomCode;
-            var versionUrl = '/api/tvdisplay/version/' + roomCode;
+            var base = '{{ request.script_root or '' }}';
+            var imageUrl = base + '/api/tvdisplay/image/' + roomCode;
+            var versionUrl = base + '/api/tvdisplay/version/' + roomCode;
             var versionCheckInterval = 500; // Check version every 0.5 seconds (faster updates)
             var img = document.getElementById('display-image');
             var currentVersion = 0;

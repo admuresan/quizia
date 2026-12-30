@@ -4,6 +4,17 @@
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
     <title>Quiz Display - {{ room_code }}</title>
+    <script>
+    window.APP_BASE_PATH = "{{ request.script_root or '' }}";
+    window.appUrl = function(path) {
+        if (!path) return window.APP_BASE_PATH || '/';
+        if (/^(https?:|blob:|data:)/i.test(path)) return path;
+        var base = window.APP_BASE_PATH || '';
+        if (path.charAt(0) !== '/') path = '/' + path;
+        if (base && (path === base || path.indexOf(base + '/') === 0)) return path;
+        return base + path;
+    };
+    </script>
     <style>
         * {
             margin: 0;
@@ -107,6 +118,8 @@
     </div>
     
     <script src="{{ url_for('static', filename='js/url-utils.js') }}"></script>
+    <script src="{{ url_for('static', filename='js/video-links.js') }}"></script>
+    <script src="{{ url_for('static', filename='js/background-utils.js') }}"></script>
     <script>
         // TV-Safe Display - No WebSockets, uses polling
         (function() {
@@ -156,7 +169,7 @@
             
             // Poll for updates
             function poll() {
-                makeRequest('/api/tvdisplay/' + roomCode, function(err, data) {
+                makeRequest(window.appUrl('/api/tvdisplay/' + roomCode), function(err, data) {
                     if (err) {
                         showError('Connection error: ' + err);
                         return;
@@ -211,7 +224,9 @@
                 }
                 
                 // Set background
-                if (page.views && page.views.display && page.views.display.view_config) {
+                if (window.BackgroundUtils && window.BackgroundUtils.applyBackground) {
+                    window.BackgroundUtils.applyBackground(container, page, quiz, 'display');
+                } else if (page.views && page.views.display && page.views.display.view_config) {
                     var viewConfig = page.views.display.view_config;
                     var background = viewConfig.background || {};
                     var bgType = background.type || 'color';
@@ -592,20 +607,26 @@
                         break;
                         
                     case 'video':
-                        var video = document.createElement('video');
-                        var src = element.src || element.url || element.media_url || element.file_name || element.filename || '';
-                        if (src && !src.startsWith('http') && !src.startsWith('/')) {
-                            src = '/api/media/serve/' + src;
+                        if (window.VideoLinks && window.VideoLinks.render) {
+                            window.VideoLinks.render(el, element, { controls: false });
+                        } else {
+                            var video = document.createElement('video');
+                            var src = element.src || element.url || element.media_url || element.file_name || element.filename || '';
+                            if (src && !src.startsWith('http') && !src.startsWith('/')) {
+                                src = '/api/media/serve/' + src;
+                            }
+                            video.src = (window.UrlUtils && window.UrlUtils.normalizeMediaUrl) ?
+                                window.UrlUtils.normalizeMediaUrl(src) : window.appUrl(src);
+                            video.style.width = '100%';
+                            video.style.height = '100%';
+                            video.style.objectFit = 'contain';
+                            video.controls = false;
+                            video.preload = 'auto';
+                            video.autoplay = element.autoplay !== false;
+                            video.loop = element.loop === true;
+                            video.muted = false;
+                            el.appendChild(video);
                         }
-                        video.src = src;
-                        video.style.width = '100%';
-                        video.style.height = '100%';
-                        video.style.objectFit = 'contain';
-                        video.controls = false;
-                        video.autoplay = element.autoplay !== false;
-                        video.loop = element.loop === true;
-                        video.muted = false;
-                        el.appendChild(video);
                         break;
                         
                     case 'audio':
@@ -619,7 +640,8 @@
                         if (src && !src.startsWith('http') && !src.startsWith('/')) {
                             src = '/api/media/serve/' + src;
                         }
-                        audio.src = src;
+                        audio.src = (window.UrlUtils && window.UrlUtils.normalizeMediaUrl) ?
+                            window.UrlUtils.normalizeMediaUrl(src) : window.appUrl(src);
                         audio.style.display = 'none';
                         audio.autoplay = element.autoplay !== false;
                         audio.loop = element.loop === true;

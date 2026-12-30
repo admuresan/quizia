@@ -186,6 +186,22 @@ document.addEventListener('DOMContentLoaded', async () => {
         document.getElementById('upload-media-file').click();
     });
 
+    if (window.ImageUrlModal && window.ImageUrlModal.init) {
+        window.ImageUrlModal.init(async () => {
+            await loadMedia();
+        });
+    }
+    if (window.ImagePasteModal && window.ImagePasteModal.init) {
+        window.ImagePasteModal.init(async () => {
+            await loadMedia();
+        });
+    }
+    if (window.VideoUrlModal && window.VideoUrlModal.init) {
+        window.VideoUrlModal.init(async () => {
+            await loadMedia();
+        });
+    }
+
     document.getElementById('upload-media-file').addEventListener('change', async (e) => {
         const files = Array.from(e.target.files);
         if (files.length === 0) return;
@@ -221,14 +237,23 @@ document.addEventListener('DOMContentLoaded', async () => {
         btn.addEventListener('click', () => {
             mediaSubtabBtns.forEach(b => b.classList.remove('active'));
             btn.classList.add('active');
+            updateImageUrlUploadVisibility();
             loadMedia();
         });
     });
+    updateImageUrlUploadVisibility();
 
     // Media search filter
     const mediaSearchFilter = document.getElementById('media-search-filter');
     if (mediaSearchFilter) {
         mediaSearchFilter.addEventListener('input', () => {
+            filterMediaList();
+        });
+    }
+
+    const mediaGroupBy = document.getElementById('media-group-by');
+    if (window.MediaGroup && mediaGroupBy) {
+        window.MediaGroup.bindDropdown(mediaGroupBy, () => {
             filterMediaList();
         });
     }
@@ -382,7 +407,10 @@ async function loadQuizzes() {
         const localhostCheck = await fetch(_base() + '/api/quiz/check-localhost');
         const localhostData = await localhostCheck.json();
         const isLocalhost = localhostData.is_localhost;
-
+        if (localhostData.migration_server_url) {
+            window.MIGRATION_SERVER_URL = localhostData.migration_server_url;
+        }
+        
         // Get current user info
         const checkResponse = await fetch(_base() + '/api/auth/check');
         const checkData = await checkResponse.json();
@@ -760,6 +788,17 @@ let currentMediaData = {
     mediaType: 'images'
 };
 
+function updateImageUrlUploadVisibility() {
+    const imageBtn = document.getElementById('upload-image-url-btn');
+    const pasteBtn = document.getElementById('paste-image-btn');
+    const videoBtn = document.getElementById('upload-video-url-btn');
+    const activeSubtab = document.querySelector('.media-subtab-btn.active');
+    const mediaType = activeSubtab ? activeSubtab.dataset.mediaType : 'images';
+    if (imageBtn) imageBtn.style.display = mediaType === 'images' ? 'inline-block' : 'none';
+    if (pasteBtn) pasteBtn.style.display = mediaType === 'images' ? 'inline-block' : 'none';
+    if (videoBtn) videoBtn.style.display = mediaType === 'video' ? 'inline-block' : 'none';
+}
+
 async function loadMedia(preserveScroll = false) {
     try {
         // Save scroll position if we want to preserve it
@@ -774,11 +813,15 @@ async function loadMedia(preserveScroll = false) {
         
         const listDiv = document.getElementById('media-list');
         listDiv.innerHTML = '';
+        if (window.MediaGroup && window.MediaGroup.restoreDropdown) {
+            window.MediaGroup.restoreDropdown(document.getElementById('media-group-by'));
+        }
 
         // Get current active media type subtab
         const activeSubtab = document.querySelector('.media-subtab-btn.active');
         const mediaType = activeSubtab ? activeSubtab.dataset.mediaType : 'images';
         currentMediaData.mediaType = mediaType;
+        updateImageUrlUploadVisibility();
         
         // Define file type mappings
         const fileTypes = {
@@ -789,7 +832,10 @@ async function loadMedia(preserveScroll = false) {
 
         // Filter files by media type
         const filteredFiles = data.files.filter(file => {
-            const ext = file.filename.split('.').pop().toLowerCase();
+            if (mediaType === 'video' && file.source === 'link' && (file.media_type === 'video' || !file.media_type)) {
+                return true;
+            }
+            const ext = (file.filename || '').split('.').pop().toLowerCase();
             return fileTypes[mediaType].includes(ext);
         });
 
@@ -920,10 +966,18 @@ function renderMediaSections(scrollPosition) {
         bulkActionsDiv.appendChild(bulkMakePrivateBtn);
         myMediaContent.appendChild(bulkActionsDiv);
         
-        filteredMyMedia.forEach(file => {
-            const item = createMediaItem(file, currentMediaData.currentUsername, true);
-            myMediaContent.appendChild(item);
-        });
+        if (window.MediaGroup && window.MediaGroup.renderGroups) {
+            window.MediaGroup.renderGroups(myMediaContent, filteredMyMedia, (file) => {
+                return createMediaItem(file, currentMediaData.currentUsername, true);
+            });
+            myMediaContent.insertBefore(bulkActionsDiv, myMediaContent.firstChild);
+            myMediaContent.insertBefore(selectAllDiv, myMediaContent.firstChild);
+        } else {
+            filteredMyMedia.forEach(file => {
+                const item = createMediaItem(file, currentMediaData.currentUsername, true);
+                myMediaContent.appendChild(item);
+            });
+        }
         
         myMediaSection.appendChild(myMediaHeading);
         myMediaSection.appendChild(myMediaContent);
@@ -952,10 +1006,16 @@ function renderMediaSections(scrollPosition) {
         publicMediaContent.id = 'public-media-content';
         publicMediaContent.style.cssText = 'padding: 0.5rem; background: white; border-radius: 6px; border: 1px solid #e0e0e0;';
         
-        filteredPublicMedia.forEach(file => {
-            const item = createMediaItem(file, currentMediaData.currentUsername, false);
-            publicMediaContent.appendChild(item);
-        });
+        if (window.MediaGroup && window.MediaGroup.renderGroups) {
+            window.MediaGroup.renderGroups(publicMediaContent, filteredPublicMedia, (file) => {
+                return createMediaItem(file, currentMediaData.currentUsername, false);
+            });
+        } else {
+            filteredPublicMedia.forEach(file => {
+                const item = createMediaItem(file, currentMediaData.currentUsername, false);
+                publicMediaContent.appendChild(item);
+            });
+        }
         
         publicMediaSection.appendChild(publicMediaHeading);
         publicMediaSection.appendChild(publicMediaContent);
@@ -1002,7 +1062,7 @@ function createMediaItem(file, currentUsername, isMyMedia) {
     const fileSize = formatFileSize(file.size);
     const fileType = getFileType(file.filename);
     const ext = file.filename.split('.').pop().toLowerCase();
-    const mediaUrl = `/api/media/serve/${file.filename}`;
+    const mediaUrl = file.source === 'link' ? (file.url || '') : _base() + `/api/media/serve/${file.filename}`;
     const referenceCount = file.reference_count || 0;
     
     // Determine media type and create preview
@@ -1010,6 +1070,15 @@ function createMediaItem(file, currentUsername, isMyMedia) {
     if (['jpg', 'jpeg', 'png', 'gif', 'webp', 'svg'].includes(ext)) {
         // Image thumbnail
         previewHtml = `<img src="${mediaUrl}" alt="${file.original_name}" style="width: 80px; height: 80px; object-fit: cover; border-radius: 4px; margin-right: 1rem; flex-shrink: 0;">`;
+    } else if (file.source === 'link') {
+        const parsed = window.VideoLinks ? window.VideoLinks.parse(file.url || '') : null;
+        if (parsed && parsed.thumbnailUrl) {
+            previewHtml = `<img src="${parsed.thumbnailUrl}" alt="${file.original_name}" style="width: 80px; height: 80px; object-fit: cover; border-radius: 4px; margin-right: 1rem; flex-shrink: 0;">`;
+        } else if (parsed && parsed.kind === 'file' && mediaUrl) {
+            previewHtml = `<video src="${mediaUrl}" style="width: 80px; height: 80px; object-fit: cover; border-radius: 4px; margin-right: 1rem; flex-shrink: 0; pointer-events: none;" preload="metadata" muted playsinline></video>`;
+        } else {
+            previewHtml = `<div style="width: 80px; height: 80px; display: flex; align-items: center; justify-content: center; background: #e0e0e0; border-radius: 4px; margin-right: 1rem; flex-shrink: 0; font-size: 1.5rem;">▶</div>`;
+        }
     } else if (['mp4', 'webm'].includes(ext)) {
         // Video thumbnail - show first frame
         previewHtml = `<video src="${mediaUrl}" style="width: 80px; height: 80px; object-fit: cover; border-radius: 4px; margin-right: 1rem; flex-shrink: 0; pointer-events: none;" preload="metadata" muted playsinline></video>`;
@@ -1217,6 +1286,7 @@ function formatFileSize(bytes) {
 }
 
 function getFileType(filename) {
+    if (filename && filename.startsWith('link_')) return 'Video link';
     const ext = filename.split('.').pop().toLowerCase();
     if (['jpg', 'jpeg', 'png', 'gif', 'webp', 'svg'].includes(ext)) return 'Image';
     if (['mp4', 'webm'].includes(ext)) return 'Video';
@@ -1226,6 +1296,13 @@ function getFileType(filename) {
 }
 
 async function downloadMedia(filename) {
+    if (filename && filename.startsWith('link_')) {
+        const file = [...(currentMediaData.myMedia || []), ...(currentMediaData.publicMedia || [])].find(item => item.filename === filename);
+        if (file && file.url) {
+            window.open(file.url, '_blank', 'noopener');
+            return;
+        }
+    }
     window.location.href = _base() + `/api/media/download/${encodeURIComponent(filename)}`;
 }
 
@@ -1311,7 +1388,8 @@ function showMigrateModal(quizId, quizName) {
         modal.innerHTML = `
             <div style="background-color: #fefefe; margin: 15% auto; padding: 20px; border: 1px solid #888; width: 400px; border-radius: 8px; box-shadow: 0 4px 6px rgba(0,0,0,0.1);">
                 <h2 style="margin-top: 0;">Migrate Quiz to Server</h2>
-                <p id="migrate-quiz-name" style="margin-bottom: 1rem; color: #666;"></p>
+                <p id="migrate-quiz-name" style="margin-bottom: 0.5rem; color: #666;"></p>
+                <p id="migrate-server-url" style="margin-bottom: 1rem; color: #666; font-size: 0.9rem;"></p>
                 <div style="margin-bottom: 1rem;">
                     <label style="display: block; margin-bottom: 0.5rem; font-weight: bold;">Server Username:</label>
                     <input type="text" id="migrate-username" style="width: 100%; padding: 0.5rem; border: 1px solid #ddd; border-radius: 4px; box-sizing: border-box;" placeholder="Enter server username">
@@ -1343,6 +1421,12 @@ function showMigrateModal(quizId, quizName) {
     
     // Set quiz name and reset form
     document.getElementById('migrate-quiz-name').textContent = `Quiz: ${quizName}`;
+    const serverUrlEl = document.getElementById('migrate-server-url');
+    if (serverUrlEl) {
+        serverUrlEl.textContent = window.MIGRATION_SERVER_URL
+            ? `Destination: ${window.MIGRATION_SERVER_URL}`
+            : 'Destination: living-room server';
+    }
     document.getElementById('migrate-username').value = '';
     document.getElementById('migrate-password').value = '';
     document.getElementById('migrate-status').textContent = '';

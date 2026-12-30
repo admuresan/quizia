@@ -18,6 +18,14 @@ import time
 
 bp = Blueprint('quiz', __name__, url_prefix='/api/quiz')
 
+
+def _request_is_localhost():
+    """True only for the local dev server, not the proxied living-room app."""
+    if request.headers.get('X-Forwarded-Prefix'):
+        return False
+    host_name = (request.host or '').split(':')[0].strip('[]').lower()
+    return host_name in ('localhost', '127.0.0.1', '::1')
+
 @bp.route('/list', methods=['GET'])
 def list_quizes_route():
     """
@@ -39,7 +47,7 @@ def save_quiz_route():
     if not session.get('is_quizmaster'):
         return jsonify({'error': 'Unauthorized'}), 401
     
-    data = request.json
+    data = request.get_json(silent=True) or {}
     quiz_data = data.get('quiz')
     quiz_id = data.get('id')
     force_recreate = data.get('force_recreate', False)
@@ -50,6 +58,10 @@ def save_quiz_route():
     username = session.get('username')
     
     # If quiz_id is provided, check if quiz exists and user is creator
+    from app.utils.quiz_storage import is_safe_quiz_id
+    if quiz_id and not is_safe_quiz_id(quiz_id):
+        return jsonify({'error': 'Invalid quiz ID'}), 400
+
     if quiz_id:
         existing_quiz = load_quiz(quiz_id)
         if existing_quiz and existing_quiz.get('creator') != username:
@@ -138,9 +150,11 @@ def download_quiz(quiz_id):
     if quiz_creator != username and not is_public:
         return jsonify({'error': 'Access denied'}), 403
     
-    from app import create_app
-    app = create_app()
-    quiz_file = app.config['QUIZES_FOLDER'] / f'{quiz_id}.json'
+    from flask import current_app
+    from app.utils.quiz_storage import is_safe_quiz_id, get_quizes_folder
+    if not is_safe_quiz_id(quiz_id):
+        return jsonify({'error': 'Invalid quiz ID'}), 400
+    quiz_file = Path(get_quizes_folder()) / f'{quiz_id}.json'
     
     # Use quiz name for download filename
     quiz_name = quiz.get('name', 'quiz')
@@ -388,12 +402,7 @@ def migrate_quiz_route(quiz_id):
         if not session.get('is_quizmaster'):
             return jsonify({'error': 'Unauthorized'}), 401
         
-        # Check if running on localhost
-        from flask import request
-        host = request.host
-        is_local = host.startswith('localhost') or host.startswith('127.0.0.1') or ':6005' in host
-        
-        if not is_local:
+        if not _request_is_localhost():
             return jsonify({'error': 'Migration only available on localhost'}), 403
         
         username = session.get('username')
@@ -432,11 +441,112 @@ def migrate_quiz_route(quiz_id):
         print(traceback.format_exc())
         return jsonify({'error': f'Migration failed: {str(e)}'}), 500
 
+@bp.route('/preview', methods=['POST'])
+def start_preview_route():
+    """Start a private preview room for the quiz editor."""
+    if not session.get('is_quizmaster'):
+        return jsonify({'error': 'Unauthorized'}), 401
+
+    data = request.get_json(silent=True) or {}
+    quiz_id = data.get('quiz_id')
+    if not quiz_id:
+        return jsonify({'error': 'Quiz ID required'}), 400
+
+    from app.utils.quiz_storage import is_safe_quiz_id
+    if not is_safe_quiz_id(quiz_id):
+        return jsonify({'error': 'Invalid quiz ID'}), 400
+
+    quiz = load_quiz(quiz_id)
+    if not quiz:
+        return jsonify({'error': 'Quiz not found'}), 404
+
+    username = session.get('username')
+    if quiz.get('creator') != username and not quiz.get('public', False):
+        return jsonify({'error': 'Access denied'}), 403
+
+    from app.utils.room_manager import create_room, get_room, prepare_quiz_for_session, save_room_state_now
+    from app.utils.collected_answers import apply_collected_question_options
+
+    prepare_quiz_for_session(quiz)
+    quiz_name = quiz.get('name', 'Unknown Quiz')
+    room_code = create_room(quiz_id, quiz_name, quiz, username)
+    room = get_room(room_code)
+    if not room:
+        return jsonify({'error': 'Could not start preview'}), 500
+
+    pages = quiz.get('pages') or []
+    try:
+        page_index = int(data.get('page_index', 0))
+    except (TypeError, ValueError):
+        page_index = 0
+    if pages:
+        page_index = max(0, min(page_index, len(pages) - 1))
+    else:
+        page_index = 0
+
+    room['preview'] = True
+    room['current_page'] = page_index
+    try:
+        apply_collected_question_options(room)
+    except Exception:
+        pass
+    save_room_state_now(room_code)
+    return jsonify({'room_code': room_code, 'page_index': page_index}), 200
+
+
+@bp.route('/preview/refresh', methods=['POST'])
+def refresh_preview_route():
+    """Reload the saved quiz into a preview room."""
+    if not session.get('is_quizmaster'):
+        return jsonify({'error': 'Unauthorized'}), 401
+
+    data = request.get_json(silent=True) or {}
+    room_code = (data.get('room_code') or '').strip()
+    if not room_code:
+        return jsonify({'error': 'Room code required'}), 400
+
+    from app.utils.room_manager import get_room, prepare_quiz_for_session, save_room_state_now
+    from app.utils.collected_answers import apply_collected_question_options
+
+    room = get_room(room_code)
+    if not room or not room.get('preview'):
+        return jsonify({'error': 'Preview not found'}), 404
+    if room.get('quizmaster') != session.get('username'):
+        return jsonify({'error': 'Access denied'}), 403
+
+    quiz_id = room.get('quiz_id')
+    quiz = load_quiz(quiz_id) if quiz_id else None
+    if not quiz:
+        return jsonify({'error': 'Quiz not found'}), 404
+
+    prepare_quiz_for_session(quiz)
+    pages = quiz.get('pages') or []
+    current_page = int(room.get('current_page') or 0)
+    if pages:
+        current_page = max(0, min(current_page, len(pages) - 1))
+    else:
+        current_page = 0
+
+    room['quiz'] = quiz
+    room['quiz_name'] = quiz.get('name', 'Unknown Quiz')
+    room['current_page'] = current_page
+    room['preview'] = True
+    try:
+        apply_collected_question_options(room)
+    except Exception:
+        pass
+    room['version'] = int(room.get('version', 0) or 0) + 1
+    save_room_state_now(room_code)
+    return jsonify({'success': True, 'page_index': current_page, 'version': room['version']}), 200
+
+
 @bp.route('/check-localhost', methods=['GET'])
 def check_localhost():
     """Check if the app is running on localhost."""
-    from flask import request
-    host = request.host
-    is_local = host.startswith('localhost') or host.startswith('127.0.0.1') or ':6005' in host
-    return jsonify({'is_localhost': is_local}), 200
+    is_local = _request_is_localhost()
+    payload = {'is_localhost': is_local}
+    if is_local:
+        from app.utils.migration import get_server_url
+        payload['migration_server_url'] = get_server_url()
+    return jsonify(payload), 200
 

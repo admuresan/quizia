@@ -43,7 +43,7 @@
             
             // Modal content
             const modalContent = document.createElement('div');
-            modalContent.style.cssText = 'background: white; border-radius: 8px; padding: 1.5rem; max-width: 500px; width: 90%; max-height: 80vh; overflow-y: auto; box-shadow: 0 4px 20px rgba(0,0,0,0.3);';
+            modalContent.style.cssText = 'background: white; border-radius: 8px; padding: 1.5rem; max-width: 560px; width: 90%; max-height: 90vh; overflow-y: auto; box-shadow: 0 4px 20px rgba(0,0,0,0.3);';
             
             // Modal header
             const header = document.createElement('div');
@@ -69,11 +69,21 @@
             // Get current background from new structure
             let currentBgImage = null;
             let currentBgColor = null;
+            let currentImageSize = 'fill';
+            let currentImagePosition = 'center';
+            let currentFillColor = '#000000';
             
             if (page.views && page.views[currentView] && page.views[currentView].view_config && page.views[currentView].view_config.background) {
                 const bg = page.views[currentView].view_config.background;
                 if (bg.type === 'image' && bg.config && bg.config.image_url) {
                     currentBgImage = bg.config.image_url;
+                    currentImageSize = (window.BackgroundUtils && window.BackgroundUtils.normalizeImageSize)
+                        ? window.BackgroundUtils.normalizeImageSize(bg.config.size)
+                        : (bg.config.size || 'fill');
+                    currentImagePosition = (window.BackgroundUtils && window.BackgroundUtils.normalizeImagePosition)
+                        ? window.BackgroundUtils.normalizeImagePosition(bg.config.position)
+                        : (bg.config.position || 'center');
+                    currentFillColor = bg.config.fill_color || '#000000';
                 } else if (bg.type === 'color' && bg.config && bg.config.color) {
                     currentBgColor = bg.config.color;
                 } else if (bg.type === 'gradient' && bg.config) {
@@ -333,14 +343,150 @@
                             noImageText.style.cssText = 'color: #999; font-style: italic; padding: 0.5rem;';
                             currentImageContainer.appendChild(noImageText);
                             selectImageBtn.textContent = 'Select Image';
+                            updateImageDisplayUi();
                         };
                         currentImageContainer.appendChild(removeBtn);
                         selectImageBtn.textContent = 'Change Image';
+                        updateImageDisplayUi();
                         // Don't close modal or call callback yet - wait for Apply button
                     }, 'images');
                 }
             };
             imageTab.appendChild(selectImageBtn);
+
+            let selectedImageSize = currentImageSize;
+            let selectedImagePosition = currentImagePosition;
+            let selectedFillColor = currentFillColor;
+
+            const displayLabel = document.createElement('label');
+            displayLabel.textContent = 'How to display';
+            displayLabel.style.cssText = 'display: block; margin: 1rem 0 0.5rem; font-weight: 500;';
+            imageTab.appendChild(displayLabel);
+
+            const displayHelp = document.createElement('div');
+            displayHelp.style.cssText = 'color: #666; font-size: 0.85rem; margin-bottom: 0.5rem;';
+            imageTab.appendChild(displayHelp);
+
+            const displayModes = [
+                { id: 'fit', label: 'Fit', help: 'Shows the whole image. Empty bars may appear.' },
+                { id: 'fill', label: 'Fill', help: 'Fills the screen and keeps proportions. Edges may be cropped.' },
+                { id: 'stretch', label: 'Stretch', help: 'Fills the screen exactly. The image may look distorted.' },
+                { id: 'original', label: 'Original', help: 'Uses the image at its real size, without scaling.' },
+                { id: 'tile', label: 'Tile', help: 'Repeats the image at its real size.' }
+            ];
+
+            const modeRow = document.createElement('div');
+            modeRow.style.cssText = 'display: flex; flex-wrap: wrap; gap: 0.4rem; margin-bottom: 0.75rem;';
+            const modeButtons = {};
+            displayModes.forEach(mode => {
+                const btn = document.createElement('button');
+                btn.type = 'button';
+                btn.textContent = mode.label;
+                btn.dataset.mode = mode.id;
+                btn.style.cssText = 'flex: 1 1 30%; padding: 0.45rem 0.4rem; border: 1px solid #ccc; border-radius: 4px; cursor: pointer; background: #f5f5f5;';
+                btn.onclick = () => {
+                    selectedImageSize = mode.id;
+                    updateImageDisplayUi();
+                };
+                modeButtons[mode.id] = btn;
+                modeRow.appendChild(btn);
+            });
+            imageTab.appendChild(modeRow);
+
+            const positionLabel = document.createElement('label');
+            positionLabel.textContent = 'Position';
+            positionLabel.style.cssText = 'display: block; margin-bottom: 0.5rem; font-weight: 500;';
+            imageTab.appendChild(positionLabel);
+
+            const positionGrid = document.createElement('div');
+            positionGrid.style.cssText = 'display: grid; grid-template-columns: repeat(3, 36px); gap: 4px; margin-bottom: 0.75rem;';
+            const positionChoices = [
+                'top left', 'top', 'top right',
+                'left', 'center', 'right',
+                'bottom left', 'bottom', 'bottom right'
+            ];
+            const positionButtons = {};
+            positionChoices.forEach(position => {
+                const btn = document.createElement('button');
+                btn.type = 'button';
+                btn.title = position;
+                btn.setAttribute('aria-label', position);
+                btn.style.cssText = 'width: 36px; height: 28px; border: 1px solid #ccc; border-radius: 4px; cursor: pointer; background: #f5f5f5;';
+                btn.onclick = () => {
+                    selectedImagePosition = position;
+                    updateImageDisplayUi();
+                };
+                positionButtons[position] = btn;
+                positionGrid.appendChild(btn);
+            });
+            imageTab.appendChild(positionGrid);
+
+            const fillColorLabel = document.createElement('label');
+            fillColorLabel.textContent = 'Empty area colour';
+            fillColorLabel.style.cssText = 'display: block; margin-bottom: 0.5rem; font-weight: 500;';
+            imageTab.appendChild(fillColorLabel);
+
+            const fillColorInput = document.createElement('button');
+            fillColorInput.type = 'button';
+            fillColorInput.style.cssText = 'width: 100%; height: 36px; border: 1px solid #ddd; border-radius: 4px; cursor: pointer; background: ' + selectedFillColor + ';';
+            fillColorInput.onclick = (e) => {
+                e.preventDefault();
+                openColorPickerModal(selectedFillColor, (rgbaColor) => {
+                    selectedFillColor = rgbaColor;
+                    fillColorInput.style.background = rgbaColor;
+                    updateImageDisplayUi();
+                }, () => currentQuiz);
+            };
+            imageTab.appendChild(fillColorInput);
+
+            const imageDisplayPreview = document.createElement('div');
+            imageDisplayPreview.style.cssText = 'width: 100%; height: 140px; border: 1px solid #ddd; border-radius: 4px; margin-top: 0.75rem; background-color: #000;';
+            imageTab.appendChild(imageDisplayPreview);
+
+            const updateImageDisplayUi = () => {
+                displayModes.forEach(mode => {
+                    const btn = modeButtons[mode.id];
+                    const active = selectedImageSize === mode.id;
+                    btn.style.background = active ? '#2196F3' : '#f5f5f5';
+                    btn.style.color = active ? 'white' : '#333';
+                    btn.style.borderColor = active ? '#2196F3' : '#ccc';
+                    if (active) {
+                        displayHelp.textContent = mode.help;
+                    }
+                });
+                positionChoices.forEach(position => {
+                    const btn = positionButtons[position];
+                    const active = selectedImagePosition === position;
+                    btn.style.background = active ? '#2196F3' : '#f5f5f5';
+                    btn.style.borderColor = active ? '#2196F3' : '#ccc';
+                });
+                fillColorInput.style.background = selectedFillColor;
+
+                if (!selectedImageUrl) {
+                    imageDisplayPreview.style.backgroundImage = 'none';
+                    imageDisplayPreview.style.backgroundColor = '#f5f5f5';
+                    return;
+                }
+                let imageSrc = selectedImageUrl.startsWith('/') || selectedImageUrl.startsWith('http')
+                    ? selectedImageUrl
+                    : '/api/media/serve/' + selectedImageUrl;
+                if (Editor.Utils && Editor.Utils.normalizeMediaUrl) {
+                    imageSrc = Editor.Utils.normalizeMediaUrl(imageSrc);
+                }
+                const display = (window.BackgroundUtils && window.BackgroundUtils.resolveImageDisplay)
+                    ? window.BackgroundUtils.resolveImageDisplay({
+                        size: selectedImageSize,
+                        position: selectedImagePosition,
+                        fill_color: selectedFillColor
+                    })
+                    : { size: 'cover', position: 'center', repeat: 'no-repeat', fillColor: selectedFillColor };
+                imageDisplayPreview.style.backgroundImage = `url("${imageSrc}")`;
+                imageDisplayPreview.style.backgroundSize = display.size;
+                imageDisplayPreview.style.backgroundPosition = display.position;
+                imageDisplayPreview.style.backgroundRepeat = display.repeat;
+                imageDisplayPreview.style.backgroundColor = display.fillColor;
+            };
+            updateImageDisplayUi();
             
             // Buttons
             const buttonsContainer = document.createElement('div');
@@ -365,7 +511,11 @@
                         const gradient = `linear-gradient(${angleSlider.value}deg, ${selectedColor1} 0%, ${selectedColor2} 100%)`;
                         Editor.QuizStructure.setViewBackground(page, currentView, gradient, null);
                     } else if (activeTab === 'image') {
-                        Editor.QuizStructure.setViewBackground(page, currentView, null, selectedImageUrl || null);
+                        Editor.QuizStructure.setViewBackground(page, currentView, null, selectedImageUrl || null, {
+                            size: selectedImageSize,
+                            position: selectedImagePosition,
+                            fill_color: selectedFillColor
+                        });
                     }
                 } else {
                     // Fallback for old format

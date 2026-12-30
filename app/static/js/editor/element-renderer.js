@@ -30,6 +30,14 @@ Editor.ElementRenderer = (function() {
             playIcon.innerHTML = '▶';
             playIcon.style.cssText = 'position: absolute; top: 50%; left: 50%; transform: translate(-50%, -50%); font-size: 48px; color: white; cursor: pointer; text-shadow: 2px 2px 4px rgba(0,0,0,0.5); z-index: 10;';
             playIcon.addEventListener('click', () => {
+                el.innerHTML = '';
+                if (window.VideoLinks && window.VideoLinks.render) {
+                    window.VideoLinks.render(el, element, { controls: true });
+                    if (window.VideoLinks.play) {
+                        window.VideoLinks.play(element.id).catch(() => {});
+                    }
+                    return;
+                }
                 const video = document.createElement('video');
                 const videoUrl = element.media_url || element.src || (element.filename ? '/api/media/serve/' + element.filename : '');
                 video.src = Editor.Utils && Editor.Utils.normalizeMediaUrl ? Editor.Utils.normalizeMediaUrl(videoUrl) : videoUrl;
@@ -37,10 +45,18 @@ Editor.ElementRenderer = (function() {
                 video.style.width = '100%';
                 video.style.height = '100%';
                 video.style.objectFit = 'contain';
-                el.innerHTML = '';
                 el.appendChild(video);
                 video.play();
             });
+            if (window.VideoLinks && window.VideoLinks.parse) {
+                const parsed = window.VideoLinks.parse(window.VideoLinks.sourceFromElement(element));
+                if (parsed.thumbnailUrl) {
+                    const thumb = document.createElement('img');
+                    thumb.src = parsed.thumbnailUrl;
+                    thumb.style.cssText = 'width:100%;height:100%;object-fit:cover;';
+                    el.appendChild(thumb);
+                }
+            }
             el.appendChild(playIcon);
         } else if (element.media_type === 'audio' || (!element.media_type && element.type === 'audio')) {
             // Show speaker icon as the visual representation
@@ -179,13 +195,17 @@ Editor.ElementRenderer = (function() {
                 el.style.border = 'none';
                 break;
             case 'video':
-                const video = document.createElement('video');
-                const videoUrl = element.media_url || element.src || (element.filename ? '/api/media/serve/' + element.filename : '');
-                video.src = Editor.Utils && Editor.Utils.normalizeMediaUrl ? Editor.Utils.normalizeMediaUrl(videoUrl) : videoUrl;
-                video.controls = true;
-                video.style.width = '100%';
-                video.style.height = '100%';
-                el.appendChild(video);
+                if (window.VideoLinks && window.VideoLinks.render) {
+                    window.VideoLinks.render(el, element, { controls: true, preview: false });
+                } else {
+                    const video = document.createElement('video');
+                    const videoUrl = element.media_url || element.src || (element.filename ? '/api/media/serve/' + element.filename : '');
+                    video.src = Editor.Utils && Editor.Utils.normalizeMediaUrl ? Editor.Utils.normalizeMediaUrl(videoUrl) : videoUrl;
+                    video.controls = true;
+                    video.style.width = '100%';
+                    video.style.height = '100%';
+                    el.appendChild(video);
+                }
                 el.style.border = 'none';
                 break;
             case 'audio':
@@ -359,18 +379,24 @@ Editor.ElementRenderer = (function() {
                 el.appendChild(titleHeader);
                 
                 // Create hidden audio element
-                const mediaSrc = element.media_url || element.src || (element.file_name ? '/api/media/serve/' + element.file_name : '') || (element.filename ? '/api/media/serve/' + element.filename : '');
+                const mediaSrc = (window.VideoLinks && window.VideoLinks.sourceFromElement)
+                    ? window.VideoLinks.sourceFromElement(element)
+                    : (element.media_url || element.src || (element.file_name && !String(element.file_name).startsWith('link_') ? '/api/media/serve/' + element.file_name : '') || (element.filename && !String(element.filename).startsWith('link_') ? '/api/media/serve/' + element.filename : ''));
                 const normalizedMediaSrc = Editor.Utils && Editor.Utils.normalizeMediaUrl ? Editor.Utils.normalizeMediaUrl(mediaSrc) : mediaSrc;
                 const audioControl = document.createElement('audio');
                 audioControl.style.display = 'none';
                 audioControl.src = normalizedMediaSrc;
                 audioControl.id = `audio-control-${element.id}`;
                 if (element.media_type === 'video') {
-                    const videoControl = document.createElement('video');
-                    videoControl.style.display = 'none';
-                    videoControl.src = normalizedMediaSrc;
-                    videoControl.id = `video-control-${element.id}`;
-                    el.appendChild(videoControl);
+                    const parsedVideo = window.VideoLinks ? window.VideoLinks.parse(normalizedMediaSrc) : { kind: 'file' };
+                    if (parsedVideo.kind === 'file') {
+                        const videoControl = document.createElement('video');
+                        videoControl.style.display = 'none';
+                        videoControl.src = normalizedMediaSrc;
+                        videoControl.preload = 'auto';
+                        videoControl.id = `video-control-${element.id}`;
+                        el.appendChild(videoControl);
+                    }
                 } else {
                     el.appendChild(audioControl);
                 }
@@ -391,6 +417,22 @@ Editor.ElementRenderer = (function() {
                 playPauseBtn.onmouseout = () => playPauseBtn.style.background = '#2196F3';
                 playPauseBtn.onclick = (e) => {
                     e.stopPropagation();
+                    const targetId = element.parent_id || element.id;
+                    if (element.media_type === 'video' && window.VideoLinks) {
+                        const parsedVideo = window.VideoLinks.parse(normalizedMediaSrc);
+                        if (parsedVideo.kind !== 'file') {
+                            if (window.VideoLinks.isPlaying(targetId) || window.VideoLinks.isPlaying(element.id)) {
+                                window.VideoLinks.pause(targetId);
+                                window.VideoLinks.pause(element.id);
+                                playPauseBtn.innerHTML = '▶';
+                            } else {
+                                window.VideoLinks.play(targetId).catch(() => window.VideoLinks.play(element.id)).then(() => {
+                                    playPauseBtn.innerHTML = '⏸';
+                                }).catch(() => {});
+                            }
+                            return;
+                        }
+                    }
                     const media = element.media_type === 'video' 
                         ? document.getElementById(`video-control-${element.id}`)
                         : document.getElementById(`audio-control-${element.id}`);

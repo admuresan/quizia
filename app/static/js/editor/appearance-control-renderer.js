@@ -157,7 +157,7 @@
                             const elementDiv = displayableArea.querySelector(`#${displayElement.id}`);
                             if (elementDiv) {
                                 if (displayElement.media_type === 'video' || displayElement.type === 'video') {
-                                    mediaElement = elementDiv.querySelector('video');
+                                    mediaElement = elementDiv.querySelector('video') || elementDiv.querySelector('iframe[data-video-embed]');
                                 } else {
                                     mediaElement = elementDiv.querySelector('audio');
                                 }
@@ -166,12 +166,16 @@
                         // If not found in display view, try to create a temporary one for control
                         if (!mediaElement) {
                             const mediaType = displayElement.media_type || displayElement.type;
+                            const mediaSrc = displayElement.src || displayElement.media_url || (displayElement.filename && !String(displayElement.filename).startsWith('link_') ? '/api/media/serve/' + displayElement.filename : '') || (displayElement.file_name && !String(displayElement.file_name).startsWith('link_') ? '/api/media/serve/' + displayElement.file_name : '');
+                            const parsedVideo = (mediaType === 'video' && window.VideoLinks) ? window.VideoLinks.parse(mediaSrc) : { kind: 'file' };
+                            if (mediaType === 'video' && parsedVideo.kind !== 'file') {
+                                return null;
+                            }
                             if (mediaType === 'video') {
                                 mediaElement = document.createElement('video');
                             } else {
                                 mediaElement = document.createElement('audio');
                             }
-                            const mediaSrc = displayElement.src || displayElement.media_url || (displayElement.filename ? '/api/media/serve/' + displayElement.filename : '') || (displayElement.file_name ? '/api/media/serve/' + displayElement.file_name : '');
                             // Normalize URL to prevent mixed content errors (HTTP -> HTTPS or absolute -> relative)
                             mediaElement.src = Editor.Utils && Editor.Utils.normalizeMediaUrl ? Editor.Utils.normalizeMediaUrl(mediaSrc) : mediaSrc;
                             mediaElement.style.display = 'none';
@@ -263,7 +267,20 @@
                                     findMediaElement();
                                 }
                                 
-                                if (mediaElement) {
+                                if (window.VideoLinks && (displayElement.type === 'video' || displayElement.media_type === 'video')) {
+                                    if (isPlaying || window.VideoLinks.isPlaying(displayElement.id)) {
+                                        window.VideoLinks.pause(displayElement.id);
+                                        playPauseBtn.innerHTML = '▶';
+                                        isPlaying = false;
+                                    } else {
+                                        window.VideoLinks.play(displayElement.id).then(() => {
+                                            playPauseBtn.innerHTML = '⏸';
+                                            isPlaying = true;
+                                        }).catch(err => {
+                                            console.error('Error playing media:', err);
+                                        });
+                                    }
+                                } else if (mediaElement) {
                                     if (isPlaying || !mediaElement.paused) {
                                         mediaElement.pause();
                                         playPauseBtn.innerHTML = '▶';

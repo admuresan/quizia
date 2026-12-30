@@ -30,22 +30,120 @@
             const panel = document.getElementById('properties-panel');
             if (!panel) return;
             
+            const selectedElement = this.getSelectedElement ? this.getSelectedElement() : null;
+            const activeEditor = panel.querySelector('.richtext-editor, [contenteditable="true"]');
+            const editingSameElement = !!(activeEditor && selectedElement && activeEditor.dataset.elementId === selectedElement.id);
+
             // Don't re-render if font size dropdown is currently open/interacting
             const activeSelect = panel.querySelector('select[data-interacting="true"]');
-            if (activeSelect) {
+            if (editingSameElement && activeSelect) {
                 return;
             }
             
             // Don't re-render if question title input is currently being edited
             const activeInput = panel.querySelector('input[data-interacting="true"]');
-            if (activeInput) {
+            if (editingSameElement && activeInput) {
                 return;
             }
             
-            // Don't re-render if rich text editor is currently being edited
-            const activeEditor = panel.querySelector('[contenteditable="true"][data-interacting="true"]');
-            if (activeEditor) {
+            // Keep the current rich text editor only while the same element is still selected.
+            // Clicking another element must rebuild the panel so focus can move.
+            if (editingSameElement && (activeEditor.dataset.interacting === 'true' || document.activeElement === activeEditor)) {
                 return;
+            }
+            if (activeEditor && document.activeElement === activeEditor) {
+                activeEditor.dataset.interacting = 'false';
+                activeEditor.blur();
+            }
+
+            // Keep typed rich text even if the panel rebuilds from an older element copy.
+            if (activeEditor && activeEditor.classList.contains('richtext-editor') && activeEditor.dataset.elementId) {
+                const currentQuiz = this.getCurrentQuiz ? this.getCurrentQuiz() : null;
+                const currentPageIndex = this.getCurrentPageIndex ? this.getCurrentPageIndex() : 0;
+                const page = currentQuiz && currentQuiz.pages && currentQuiz.pages[currentPageIndex];
+                const editorElementId = activeEditor.dataset.elementId;
+                const editorBelongsHere = page && Editor.QuizStructure && Editor.QuizStructure.elementBelongsToPage
+                    ? Editor.QuizStructure.elementBelongsToPage(page, { id: editorElementId })
+                    : !!(page && page.elements && page.elements[editorElementId]);
+                if (editorBelongsHere && page.elements[editorElementId]) {
+                    if (!page.elements[editorElementId].properties) {
+                        page.elements[editorElementId].properties = {};
+                    }
+                    page.elements[editorElementId].properties.content = activeEditor.innerHTML;
+                    page.elements[editorElementId].content = activeEditor.innerHTML;
+                    if (selectedElement && selectedElement.id === editorElementId) {
+                        selectedElement.content = activeEditor.innerHTML;
+                    }
+                }
+            }
+
+            // Keep a typed question title even if the panel rebuilds before blur.
+            const questionTitleInput = panel.querySelector('input[data-question-title="true"]');
+            const questionTitleElementId = questionTitleInput && questionTitleInput.dataset.elementId;
+            if (questionTitleInput && questionTitleElementId) {
+                const currentQuiz = this.getCurrentQuiz ? this.getCurrentQuiz() : null;
+                const currentPageIndex = this.getCurrentPageIndex ? this.getCurrentPageIndex() : 0;
+                const page = currentQuiz && currentQuiz.pages && currentQuiz.pages[currentPageIndex];
+                const titleBelongsHere = page && Editor.QuizStructure && Editor.QuizStructure.elementBelongsToPage
+                    ? Editor.QuizStructure.elementBelongsToPage(page, selectedElement)
+                    : !!(page && page.elements && selectedElement && page.elements[selectedElement.id]);
+                if (selectedElement && selectedElement.id === questionTitleElementId && titleBelongsHere) {
+                    selectedElement.question_title = questionTitleInput.value;
+                    if (!selectedElement.question_config) {
+                        selectedElement.question_config = {};
+                    }
+                    selectedElement.question_config.question_title = questionTitleInput.value;
+                    if (page && Editor.QuizStructure && Editor.QuizStructure.setPageElement) {
+                        currentQuiz.pages[currentPageIndex] = Editor.QuizStructure.setPageElement(page, selectedElement);
+                    }
+                } else if (page && page.elements && page.elements[questionTitleElementId] && page.elements[questionTitleElementId].question_config) {
+                    page.elements[questionTitleElementId].question_config.question_title = questionTitleInput.value;
+                }
+            }
+
+            // Keep a typed or chosen correct answer even if the panel rebuilds before blur.
+            const persistCorrectAnswerValue = (elementId, value) => {
+                if (!elementId) return;
+                const currentQuiz = this.getCurrentQuiz ? this.getCurrentQuiz() : null;
+                const currentPageIndex = this.getCurrentPageIndex ? this.getCurrentPageIndex() : 0;
+                const page = currentQuiz && currentQuiz.pages && currentQuiz.pages[currentPageIndex];
+                const answerBelongsHere = page && Editor.QuizStructure && Editor.QuizStructure.elementBelongsToPage
+                    ? Editor.QuizStructure.elementBelongsToPage(page, selectedElement)
+                    : !!(page && page.elements && selectedElement && page.elements[selectedElement.id]);
+                if (selectedElement && selectedElement.id === elementId && answerBelongsHere) {
+                    if (!selectedElement.question_config) {
+                        selectedElement.question_config = {};
+                    }
+                    selectedElement.question_config.question_correct_answer = value;
+                    selectedElement.question_correct_answer = value;
+                    if (page && Editor.QuizStructure && Editor.QuizStructure.setPageElement) {
+                        currentQuiz.pages[currentPageIndex] = Editor.QuizStructure.setPageElement(page, selectedElement);
+                    }
+                } else if (page && page.elements && page.elements[elementId]) {
+                    if (!page.elements[elementId].question_config) {
+                        page.elements[elementId].question_config = {};
+                    }
+                    page.elements[elementId].question_config.question_correct_answer = value;
+                }
+            };
+
+            const correctAnswerInput = panel.querySelector('.correct-answer-input-container input[type="text"]');
+            if (correctAnswerInput && correctAnswerInput.dataset.elementId) {
+                persistCorrectAnswerValue(correctAnswerInput.dataset.elementId, correctAnswerInput.value);
+            }
+
+            const correctAnswerSelect = panel.querySelector('.correct-answer-input-container select[data-correct-answer="true"]');
+            if (correctAnswerSelect && correctAnswerSelect.dataset.elementId) {
+                persistCorrectAnswerValue(correctAnswerSelect.dataset.elementId, correctAnswerSelect.value);
+            }
+
+            const correctAnswerChecks = panel.querySelectorAll('.correct-answer-input-container input[type="checkbox"][data-correct-answer="true"]');
+            if (correctAnswerChecks.length) {
+                const checkboxElementId = correctAnswerChecks[0].dataset.elementId;
+                const checkedAnswers = Array.from(correctAnswerChecks)
+                    .filter(checkbox => checkbox.checked)
+                    .map(checkbox => checkbox.value);
+                persistCorrectAnswerValue(checkboxElementId, checkedAnswers);
             }
             
             // Save scroll position before clearing panel
@@ -107,8 +205,6 @@
             const contentContainer = document.createElement('div');
             contentContainer.className = 'properties-content';
             contentContainer.style.cssText = 'overflow-y: auto; max-height: calc(100vh - 200px);';
-            
-            const selectedElement = this.getSelectedElement();
             
             // Render appropriate content based on active tab
             if (this.activeTab === 'general') {

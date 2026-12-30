@@ -4,12 +4,14 @@ Media management routes.
 from flask import Blueprint, request, jsonify, session, send_file
 from app.utils.media_storage import (
     save_media_file,
+    save_media_link,
     delete_media_file,
     list_media_files,
     get_media_file_path,
     toggle_media_public,
     rename_media_display_name
 )
+from app.utils.remote_media import fetch_remote_image, apply_custom_filename
 
 bp = Blueprint('media', __name__, url_prefix='/api/media')
 
@@ -44,12 +46,18 @@ def upload_media():
     
     if not allowed_file(file.filename):
         return jsonify({'error': 'File type not allowed'}), 400
+
+    max_bytes = 80 * 1024 * 1024
+    if request.content_length and request.content_length > max_bytes:
+        return jsonify({'error': 'File is too large'}), 400
     
     try:
         username = session.get('username')
         public = request.form.get('public', 'false').lower() == 'true'
         
         file_content = file.read()
+        if len(file_content) > max_bytes:
+            return jsonify({'error': 'File is too large'}), 400
         result = save_media_file(file.filename, file_content, username, public=public)
         
         if result['success']:
@@ -58,6 +66,54 @@ def upload_media():
             return jsonify({'error': result['error']}), 400
     except Exception as e:
         return jsonify({'error': str(e)}), 400
+
+@bp.route('/upload-from-url', methods=['POST'])
+def upload_media_from_url():
+    """Fetch an image from a URL and store it as an uploaded media file."""
+    if not session.get('is_quizmaster'):
+        return jsonify({'error': 'Unauthorized'}), 401
+
+    data = request.get_json(silent=True) or {}
+    url = (data.get('url') or '').strip()
+    public = bool(data.get('public'))
+    save_name = (data.get('filename') or '').strip()
+
+    try:
+        fetched = fetch_remote_image(url)
+        filename = apply_custom_filename(save_name, fetched['filename'])
+        if not allowed_file(filename):
+            return jsonify({'error': 'File type not allowed'}), 400
+
+        username = session.get('username')
+        result = save_media_file(filename, fetched['content'], username, public=public)
+        if result['success']:
+            return jsonify({'message': 'File uploaded', 'filename': result['filename']}), 200
+        return jsonify({'error': result['error']}), 400
+    except ValueError as e:
+        return jsonify({'error': str(e)}), 400
+    except Exception as e:
+        return jsonify({'error': str(e)}), 400
+
+@bp.route('/save-video-link', methods=['POST'])
+def save_video_link():
+    """Store a video URL without downloading the file."""
+    if not session.get('is_quizmaster'):
+        return jsonify({'error': 'Unauthorized'}), 401
+
+    data = request.get_json(silent=True) or {}
+    url = (data.get('url') or '').strip()
+    save_name = (data.get('filename') or '').strip()
+    public = bool(data.get('public'))
+
+    username = session.get('username')
+    result = save_media_link(url, save_name, username, public=public, media_type='video')
+    if result['success']:
+        return jsonify({
+            'message': 'Video link saved',
+            'filename': result['filename'],
+            'url': result['url']
+        }), 200
+    return jsonify({'error': result['error']}), 400
 
 @bp.route('/download/<filename>', methods=['GET'])
 def download_media(filename):
@@ -73,6 +129,9 @@ def download_media(filename):
     if not file_info:
         return jsonify({'error': 'File not found or access denied'}), 404
     
+    if file_info.get('source') == 'link':
+        return jsonify({'error': 'Linked videos are streamed from their URL and cannot be downloaded'}), 400
+
     file_path = get_media_file_path(filename)
     if not file_path.exists():
         return jsonify({'error': 'File not found'}), 404
@@ -110,11 +169,21 @@ def toggle_media_public_route(filename):
 @bp.route('/serve/<filename>', methods=['GET'])
 def serve_media(filename):
     """Serve a media file (for use in quizzes)."""
+    safe_name = str(filename or '')
+    if not safe_name or safe_name.startswith('.') or safe_name == '.media_metadata.json':
+        return jsonify({'error': 'File not found'}), 404
     file_path = get_media_file_path(filename)
-    if not file_path.exists():
+    if not file_path.exists() or file_path.name.startswith('.'):
         return jsonify({'error': 'File not found'}), 404
     
-    return send_file(file_path)
+    response = send_file(file_path, conditional=True, max_age=86400)
+    response.headers['Accept-Ranges'] = 'bytes'
+    response.headers['Cache-Control'] = 'public, max-age=86400'
+    response.headers['X-Content-Type-Options'] = 'nosniff'
+    if str(file_path).lower().endswith('.svg'):
+        response.headers['Content-Security-Policy'] = "default-src 'none'; style-src 'unsafe-inline'; img-src 'self' data:"
+        response.headers['Content-Disposition'] = 'inline'
+    return response
 
 @bp.route('/bulk-delete', methods=['POST'])
 def bulk_delete_media():
@@ -123,7 +192,7 @@ def bulk_delete_media():
         return jsonify({'error': 'Unauthorized'}), 401
     
     username = session.get('username')
-    data = request.get_json()
+    data = request.get_json(silent=True) or {}
     filenames = data.get('filenames', [])
     
     if not filenames:
@@ -143,7 +212,7 @@ def bulk_toggle_media_public():
         return jsonify({'error': 'Unauthorized'}), 401
     
     username = session.get('username')
-    data = request.get_json()
+    data = request.get_json(silent=True) or {}
     filenames = data.get('filenames', [])
     make_public = data.get('make_public', True)
     
@@ -181,7 +250,7 @@ def rename_media_route(filename):
         return jsonify({'error': 'Unauthorized'}), 401
     
     username = session.get('username')
-    data = request.get_json()
+    data = request.get_json(silent=True) or {}
     new_display_name = data.get('new_display_name', '').strip()
     
     if not new_display_name:

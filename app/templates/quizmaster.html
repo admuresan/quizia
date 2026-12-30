@@ -30,6 +30,9 @@
     <div id="media-tab" class="tab-content">
         <div class="actions">
             <button id="upload-media-btn" class="btn btn-primary">Upload Media</button>
+            <button id="upload-image-url-btn" class="btn btn-secondary" type="button">Add from URL</button>
+            <button id="paste-image-btn" class="btn btn-secondary" type="button">Paste Image</button>
+            <button id="upload-video-url-btn" class="btn btn-secondary" type="button" style="display: none;">Add from URL</button>
             <input type="file" id="upload-media-file" accept="image/*,video/*,audio/*,.pdf,.svg" style="display: none;" multiple>
         </div>
         <div class="media-subtabs" style="display: flex; gap: 0.5rem; margin-bottom: 1rem; border-bottom: 2px solid #ddd;">
@@ -37,8 +40,15 @@
             <button class="media-subtab-btn" data-media-type="audio">Audio</button>
             <button class="media-subtab-btn" data-media-type="video">Video</button>
         </div>
-        <div class="media-search-container" style="margin-bottom: 1rem;">
-            <input type="text" id="media-search-filter" placeholder="Search media files..." style="width: 100%; padding: 0.75rem; border: 2px solid #ddd; border-radius: 8px; font-size: 1rem;">
+        <div class="media-toolbar">
+            <input type="text" id="media-search-filter" placeholder="Search media files...">
+            <label class="media-group-label" for="media-group-by">Group by
+                <select id="media-group-by">
+                    <option value="quiz">Quiz referenced in</option>
+                    <option value="alpha">Alphabetical</option>
+                    <option value="date">Date</option>
+                </select>
+            </label>
         </div>
         <div id="media-list"></div>
     </div>
@@ -51,6 +61,74 @@
         <div id="users-list"></div>
     </div>
 </div>
+<div id="image-url-modal" class="modal image-url-modal" style="display: none;">
+    <div class="modal-content image-url-modal-content">
+        <div class="modal-header">
+            <h2>Add Image from URL</h2>
+            <button class="modal-close" id="image-url-modal-close" type="button">&times;</button>
+        </div>
+        <div class="image-url-modal-body">
+            <label for="image-url-input">Image URL</label>
+            <input type="url" id="image-url-input" placeholder="Paste an image URL">
+            <div id="image-url-preview" class="image-url-preview">
+                <p id="image-url-preview-status" class="image-url-preview-status">Paste a URL to preview the image.</p>
+                <img id="image-url-preview-img" alt="Image preview" style="display: none;">
+            </div>
+            <label for="image-url-save-name">Save name (optional)</label>
+            <input type="text" id="image-url-save-name" placeholder="Leave blank to use the original file name">
+        </div>
+        <div class="image-url-modal-actions">
+            <button class="btn btn-secondary" id="image-url-cancel-btn" type="button">Cancel</button>
+            <button class="btn btn-primary" id="image-url-save-btn" type="button" disabled>Save</button>
+        </div>
+    </div>
+</div>
+<div id="image-paste-modal" class="modal image-url-modal" style="display: none;">
+    <div class="modal-content image-url-modal-content">
+        <div class="modal-header">
+            <h2>Paste Image</h2>
+            <button class="modal-close" id="image-paste-modal-close" type="button">&times;</button>
+        </div>
+        <div class="image-url-modal-body">
+            <div id="image-paste-preview" class="image-url-preview image-paste-preview" tabindex="0">
+                <p id="image-paste-preview-status" class="image-url-preview-status">Paste an image from the clipboard.</p>
+                <img id="image-paste-preview-img" alt="Pasted image preview" style="display: none;">
+            </div>
+            <label for="image-paste-save-name">Save name</label>
+            <input type="text" id="image-paste-save-name" placeholder="Enter a name for this image">
+        </div>
+        <div class="image-url-modal-actions">
+            <button class="btn btn-secondary" id="image-paste-cancel-btn" type="button">Cancel</button>
+            <button class="btn btn-primary" id="image-paste-save-btn" type="button" disabled>Save</button>
+        </div>
+    </div>
+</div>
+<div id="video-url-modal" class="modal image-url-modal" style="display: none;">
+    <div class="modal-content image-url-modal-content">
+        <div class="modal-header">
+            <h2>Add Video from URL</h2>
+            <button class="modal-close" id="video-url-modal-close" type="button">&times;</button>
+        </div>
+        <div class="image-url-modal-body">
+            <label for="video-url-input">Video URL</label>
+            <input type="url" id="video-url-input" placeholder="Paste a video or YouTube URL">
+            <div id="video-url-preview" class="image-url-preview">
+                <p id="video-url-preview-status" class="image-url-preview-status">Paste a URL to preview the video.</p>
+            </div>
+            <label for="video-url-save-name">Save name (optional)</label>
+            <input type="text" id="video-url-save-name" placeholder="Leave blank to use the video URL">
+        </div>
+        <div class="image-url-modal-actions">
+            <button class="btn btn-secondary" id="video-url-cancel-btn" type="button">Cancel</button>
+            <button class="btn btn-primary" id="video-url-save-btn" type="button" disabled>Save</button>
+        </div>
+    </div>
+</div>
+<script src="{{ url_for('static', filename='js/video-links.js') }}"></script>
+<script src="{{ url_for('static', filename='js/media-group.js') }}"></script>
+<script src="{{ url_for('static', filename='js/image-url-modal.js') }}"></script>
+<script src="{{ url_for('static', filename='js/image-paste-modal.js') }}"></script>
+<script src="{{ url_for('static', filename='js/video-url-modal.js') }}"></script>
 <script src="{{ url_for('static', filename='js/quizmaster.js') }}"></script>
 {% endblock %}
 

@@ -210,12 +210,18 @@ RuntimeRenderer.ElementRenderer = (function() {
     }
     
     function renderVideo(el, element) {
+        if (window.VideoLinks && window.VideoLinks.render) {
+            window.VideoLinks.render(el, element, { controls: false });
+            el.style.border = 'none';
+            return;
+        }
         const video = document.createElement('video');
         const videoSrc = element.media_url || element.src || (element.file_name ? '/api/media/serve/' + element.file_name : '') || (element.filename ? '/api/media/serve/' + element.filename : '');
         // Normalize URL to prevent mixed content errors (HTTP -> HTTPS or absolute -> relative)
         video.src = (window.UrlUtils && window.UrlUtils.normalizeMediaUrl) ? 
             window.UrlUtils.normalizeMediaUrl(videoSrc) : videoSrc;
         video.controls = false;
+        video.preload = 'auto';
         video.style.width = '100%';
         video.style.height = '100%';
         video.style.objectFit = 'contain';
@@ -270,11 +276,8 @@ RuntimeRenderer.ElementRenderer = (function() {
         
         // Set autoplay and loop if specified
         // Only autoplay if start_method is 'on_load' or if autoplay is explicitly true
-        if (startMethod === 'on_load' || (element.autoplay === true && startMethod !== 'control')) {
-            audioElement.autoplay = true;
-        } else {
-            audioElement.autoplay = false;
-        }
+        // Playback is started by MediaPlayer after the track is decoded.
+        audioElement.autoplay = false;
         if (element.loop === true) {
             audioElement.loop = true;
         }
@@ -628,7 +631,9 @@ RuntimeRenderer.ElementRenderer = (function() {
         el.appendChild(titleHeader);
         
         // Create hidden audio element
-        const mediaSrc = element.media_url || element.src || (element.file_name ? '/api/media/serve/' + element.file_name : '') || (element.filename ? '/api/media/serve/' + element.filename : '');
+        const mediaSrc = (window.VideoLinks && window.VideoLinks.sourceFromElement)
+            ? window.VideoLinks.sourceFromElement(element)
+            : (element.media_url || element.src || (element.file_name && !String(element.file_name).startsWith('link_') ? '/api/media/serve/' + element.file_name : '') || (element.filename && !String(element.filename).startsWith('link_') ? '/api/media/serve/' + element.filename : ''));
         const audioControl = document.createElement('audio');
         audioControl.style.display = 'none';
         // Normalize URL to prevent mixed content errors (HTTP -> HTTPS or absolute -> relative)
@@ -636,11 +641,15 @@ RuntimeRenderer.ElementRenderer = (function() {
             window.UrlUtils.normalizeMediaUrl(mediaSrc) : mediaSrc;
         audioControl.id = `audio-control-${element.id}`;
         if (element.media_type === 'video') {
-            const videoControl = document.createElement('video');
-            videoControl.style.display = 'none';
-            videoControl.src = mediaSrc;
-            videoControl.id = `video-control-${element.id}`;
-            el.appendChild(videoControl);
+            const parsedVideo = window.VideoLinks ? window.VideoLinks.parse(mediaSrc) : { kind: 'file' };
+            if (parsedVideo.kind === 'file') {
+                const videoControl = document.createElement('video');
+                videoControl.style.display = 'none';
+                videoControl.src = mediaSrc;
+                videoControl.preload = 'auto';
+                videoControl.id = `video-control-${element.id}`;
+                el.appendChild(videoControl);
+            }
         } else {
             el.appendChild(audioControl);
         }
@@ -663,6 +672,22 @@ RuntimeRenderer.ElementRenderer = (function() {
         playPauseBtn.onmouseout = () => playPauseBtn.style.background = '#2196F3';
         playPauseBtn.onclick = (e) => {
             e.stopPropagation();
+            const targetId = element.parent_id || element.id;
+            if (element.media_type === 'video' && window.VideoLinks) {
+                const parsedVideo = window.VideoLinks.parse(mediaSrc);
+                if (parsedVideo.kind !== 'file') {
+                    if (window.VideoLinks.isPlaying(targetId) || window.VideoLinks.isPlaying(element.id)) {
+                        window.VideoLinks.pause(targetId);
+                        window.VideoLinks.pause(element.id);
+                        playPauseBtn.innerHTML = '▶';
+                    } else {
+                        window.VideoLinks.play(targetId).catch(() => window.VideoLinks.play(element.id)).then(() => {
+                            playPauseBtn.innerHTML = '⏸';
+                        }).catch(() => {});
+                    }
+                    return;
+                }
+            }
             const media = element.media_type === 'video' 
                 ? document.getElementById(`video-control-${element.id}`)
                 : document.getElementById(`audio-control-${element.id}`);

@@ -15,18 +15,32 @@
          * @returns {string} - Normalized URL
          */
         normalizeMediaUrl: function(url) {
+            if (window.UrlUtils && window.UrlUtils.normalizeMediaUrl && window.UrlUtils.normalizeMediaUrl !== Editor.Utils.normalizeMediaUrl) {
+                return window.UrlUtils.normalizeMediaUrl(url);
+            }
+
             if (!url || typeof url !== 'string') {
                 return url || '';
             }
+
+            const base = window.APP_BASE_PATH || '';
+            const marker = '/api/media/serve/';
+            const markerIndex = url.indexOf(marker);
+            if (markerIndex !== -1) {
+                return base + url.substring(markerIndex);
+            }
             
-            // If it's already a relative URL, return as-is
+            // If it's already a relative URL, add the app prefix when served under /quizia
             if (url.startsWith('/')) {
-                return url;
+                if (base && (url === base || url.startsWith(base + '/'))) {
+                    return url;
+                }
+                return base + url;
             }
             
             // If it's not an absolute URL, assume it's a filename and make it relative
             if (!url.startsWith('http://') && !url.startsWith('https://')) {
-                return '/api/media/serve/' + url;
+                return base + '/api/media/serve/' + url;
             }
             
             // Handle absolute URLs
@@ -82,6 +96,33 @@
                 };
                 clearTimeout(autosaveTimeout);
                 autosaveTimeout = setTimeout(later, wait);
+            };
+        },
+
+        getCanvasScale: function() {
+            const displayableArea = document.getElementById('displayable-area');
+            if (!displayableArea) {
+                return { x: 1, y: 1 };
+            }
+            const rect = displayableArea.getBoundingClientRect();
+            const width = displayableArea.offsetWidth || rect.width || 1;
+            const height = displayableArea.offsetHeight || rect.height || 1;
+            return {
+                x: rect.width / width,
+                y: rect.height / height
+            };
+        },
+
+        getCanvasCoordinates: function(clientX, clientY) {
+            const displayableArea = document.getElementById('displayable-area');
+            if (!displayableArea) {
+                return { x: clientX, y: clientY };
+            }
+            const rect = displayableArea.getBoundingClientRect();
+            const scale = this.getCanvasScale();
+            return {
+                x: (clientX - rect.left) / (scale.x || 1),
+                y: (clientY - rect.top) / (scale.y || 1)
             };
         },
 

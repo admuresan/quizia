@@ -248,6 +248,7 @@
                                     is_question: false,
                                     answer_type: 'text',
                                     src: selectedMedia.url,
+                                    media_url: selectedMedia.url,
                                     filename: selectedMedia.filename
                                 };
 
@@ -286,6 +287,7 @@
                                     is_question: false,
                                     answer_type: 'text',
                                     src: selectedMedia.url,
+                                    media_url: selectedMedia.url,
                                     filename: selectedMedia.filename
                                 };
 
@@ -326,6 +328,7 @@
                                 is_question: false,
                                 answer_type: 'text',
                                 src: selectedMedia.url,
+                                media_url: selectedMedia.url,
                                 filename: selectedMedia.filename
                             };
 

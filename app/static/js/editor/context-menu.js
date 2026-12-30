@@ -8,6 +8,7 @@
     
     Editor.ContextMenu = {
         menuElement: null,
+        copiedSizing: null,
         
         init: function() {
             // Create context menu element
@@ -87,6 +88,11 @@
             // Add "Copy Text" option for text-related elements or when clicking on textarea
             if (isTextElement || isTextarea) {
                 menuItems.push({ label: 'Copy Text', action: 'copyText', enabled: true });
+            }
+
+            menuItems.push({ label: 'Copy Sizing', action: 'copySizing', enabled: true });
+            if (this.copiedSizing) {
+                menuItems.push({ label: 'Paste Sizing', action: 'pasteSizing', enabled: true });
             }
             
             menuItems.push(
@@ -259,6 +265,16 @@
             // Handle copy text action
             if (action === 'copyText') {
                 this.copyTextFromElement(element, event);
+                return;
+            }
+
+            if (action === 'copySizing') {
+                this.copySizing(element);
+                return;
+            }
+
+            if (action === 'pasteSizing') {
+                this.pasteSizing(element, page, currentView, renderCanvas, autosaveQuiz);
                 return;
             }
             
@@ -619,6 +635,100 @@
             console.log('[ContextMenu] Alignment complete. Updated', elementsToAlign.length, 'elements');
         },
         
+        copySizing: function(element) {
+            const width = Number(element && element.width);
+            const height = Number(element && element.height);
+            if (!width || !height || width <= 0 || height <= 0) {
+                return;
+            }
+            this.copiedSizing = {
+                width: width,
+                height: height
+            };
+        },
+
+        pasteSizing: function(element, page, currentView, renderCanvas, autosaveQuiz) {
+            if (!this.copiedSizing || !element || !page) return;
+            const width = this.copiedSizing.width;
+            const height = this.copiedSizing.height;
+            this.applySizing(page, currentView, element, width, height);
+
+            const selected = Editor.ElementSelection && Editor.ElementSelection.getSelectedElement
+                ? Editor.ElementSelection.getSelectedElement()
+                : null;
+            if (selected && selected.id === element.id) {
+                selected.width = width;
+                selected.height = height;
+            }
+
+            if (renderCanvas) {
+                renderCanvas();
+            }
+            if (autosaveQuiz) {
+                autosaveQuiz();
+            }
+        },
+
+        applySizing: function(page, viewName, element, width, height) {
+            element.width = width;
+            element.height = height;
+            if (!page.views || !page.views[viewName]) return;
+            const view = page.views[viewName];
+
+            if (element.type === 'appearance_control') {
+                if (!view.appearance_control_modal) {
+                    view.appearance_control_modal = {};
+                }
+                view.appearance_control_modal.width = width;
+                view.appearance_control_modal.height = height;
+                return;
+            }
+
+            if (!view.local_element_configs) {
+                view.local_element_configs = {};
+            }
+
+            if (element.parent_id) {
+                const parentId = element.parent_id;
+                if (!view.local_element_configs[parentId]) {
+                    view.local_element_configs[parentId] = { config: {} };
+                }
+                const parentConfig = view.local_element_configs[parentId];
+                let configKey = 'config';
+                if (element.type === 'answer_input') {
+                    configKey = 'answer_input_config';
+                } else if (element.type === 'answer_display') {
+                    configKey = 'answer_display_config';
+                } else if (element.type === 'audio_control') {
+                    configKey = 'control_config';
+                }
+                if (!parentConfig[configKey]) {
+                    parentConfig[configKey] = {};
+                }
+                parentConfig[configKey].width = width;
+                parentConfig[configKey].height = height;
+                return;
+            }
+
+            if (!view.local_element_configs[element.id]) {
+                view.local_element_configs[element.id] = { config: {} };
+            }
+            const localConfig = view.local_element_configs[element.id];
+            if (element.type === 'answer_display' && viewName === 'control') {
+                if (!localConfig.answer_display_config) {
+                    localConfig.answer_display_config = {};
+                }
+                localConfig.answer_display_config.width = width;
+                localConfig.answer_display_config.height = height;
+                return;
+            }
+            if (!localConfig.config) {
+                localConfig.config = {};
+            }
+            localConfig.config.width = width;
+            localConfig.config.height = height;
+        },
+
         copyTextFromElement: function(element, event) {
             let textToCopy = '';
             

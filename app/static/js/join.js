@@ -128,7 +128,7 @@ async function loadParticipants(roomCode) {
     container.innerHTML = '<p>Loading participants...</p>';
     
     try {
-        const response = await fetch(`/api/participants/${roomCode}`);
+        const response = await fetch((window.APP_BASE_PATH || '') + `/api/participants/${roomCode}`, { cache: 'no-store' });
         if (!response.ok) {
             if (response.status === 404) {
                 container.innerHTML = '<p style="color: #999;">No participants found or room not found</p>';
