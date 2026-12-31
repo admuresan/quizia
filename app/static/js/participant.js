@@ -329,7 +329,7 @@ document.addEventListener('DOMContentLoaded', () => {
                         const questionContainer = document.getElementById('question-' + elementId);
                         if (!questionContainer) return;
                         if (data.visibility[elementId]) {
-                            questionContainer.style.display = 'block';
+                            questionContainer.style.display = 'flex';
                             questionContainer.style.visibility = 'visible';
                         } else {
                             questionContainer.style.display = 'none';
@@ -383,7 +383,7 @@ document.addEventListener('DOMContentLoaded', () => {
             if (questionContainer) {
                 // This is a question element - show or hide its answer container
                 if (data.visible) {
-                    questionContainer.style.display = 'block';
+                    questionContainer.style.display = 'flex';
                     questionContainer.style.visibility = 'visible';
                 } else {
                     questionContainer.style.display = 'none';
@@ -401,7 +401,7 @@ document.addEventListener('DOMContentLoaded', () => {
             const questionContainer = document.getElementById(`question-${data.element_id}`);
             if (questionContainer) {
                 // Question element appeared on display page - show its answer container
-                questionContainer.style.display = 'block';
+                questionContainer.style.display = 'flex';
                 questionContainer.style.visibility = 'visible';
             }
         }
@@ -465,6 +465,8 @@ function captureParticipantDrafts() {
             drafts[questionId] = { type: 'radio', value: selectedRadio.value };
         } else if (checkedBoxes.length) {
             drafts[questionId] = { type: 'checkbox', value: checkedBoxes };
+        } else if (window.drawQuestionDrafts && window.drawQuestionDrafts[questionId]) {
+            drafts[questionId] = { type: 'draw', value: window.drawQuestionDrafts[questionId] };
         }
     });
     return drafts;
@@ -486,6 +488,12 @@ function restoreParticipantDrafts(drafts) {
             questionEl.querySelectorAll('input[type="checkbox"]').forEach(function (box) {
                 if (draft.value.indexOf(box.value) !== -1) box.checked = true;
             });
+        } else if (draft.type === 'draw' && draft.value) {
+            window.drawQuestionDrafts = window.drawQuestionDrafts || {};
+            window.drawQuestionDrafts[questionId] = draft.value;
+            const preview = questionEl.querySelector('.draw-preview-image');
+            const composite = typeof draft.value === 'string' ? draft.value : draft.value.composite;
+            if (preview && composite) preview.src = composite;
         }
     });
 }
@@ -604,7 +612,7 @@ function renderPage(pageIndex, page) {
     const showQuestion = (questionId) => {
         const questionContainer = document.getElementById(`question-${questionId}`);
         if (questionContainer) {
-            questionContainer.style.display = 'block';
+            questionContainer.style.display = 'flex';
             questionContainer.style.visibility = 'visible';
         }
     };

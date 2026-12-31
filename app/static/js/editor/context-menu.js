@@ -410,7 +410,132 @@
             autosaveQuiz();
         },
         
+        readCanvasBox: function(elementId) {
+            const dom = document.getElementById(elementId);
+            if (!dom) return null;
+            const width = parseFloat(dom.style.width);
+            const height = parseFloat(dom.style.height);
+            const x = parseFloat(dom.style.left);
+            const y = parseFloat(dom.style.top);
+            return {
+                width: Number.isFinite(width) && width > 0 ? width : null,
+                height: Number.isFinite(height) && height > 0 ? height : null,
+                x: Number.isFinite(x) ? x : null,
+                y: Number.isFinite(y) ? y : null
+            };
+        },
+
+        sizeConfigForElement: function(el, view, currentView) {
+            if (!el || !view) return null;
+            if (el.type === 'appearance_control') {
+                if (!view.appearance_control_modal) {
+                    view.appearance_control_modal = {};
+                }
+                return view.appearance_control_modal;
+            }
+            if (!view.local_element_configs) {
+                view.local_element_configs = {};
+            }
+            if (el.parent_id) {
+                if (!view.local_element_configs[el.parent_id]) {
+                    view.local_element_configs[el.parent_id] = { config: {} };
+                }
+                const parentConfig = view.local_element_configs[el.parent_id];
+                let configKey = 'config';
+                if (el.type === 'answer_input') configKey = 'answer_input_config';
+                else if (el.type === 'answer_display') configKey = 'answer_display_config';
+                else if (el.type === 'audio_control') configKey = 'control_config';
+                if (!parentConfig[configKey]) {
+                    parentConfig[configKey] = {};
+                }
+                return parentConfig[configKey];
+            }
+            if (!view.local_element_configs[el.id]) {
+                view.local_element_configs[el.id] = { config: {} };
+            }
+            const localConfig = view.local_element_configs[el.id];
+            if (el.type === 'answer_display' && currentView === 'control') {
+                if (!localConfig.answer_display_config) {
+                    localConfig.answer_display_config = {};
+                }
+                return localConfig.answer_display_config;
+            }
+            if (!localConfig.config) {
+                localConfig.config = {};
+            }
+            return localConfig.config;
+        },
+
+        // Keep the size currently shown on the canvas. Alignment only moves elements.
+        syncVisibleLayoutToConfig: function(elementsArray, page, currentView) {
+            const view = page && page.views && page.views[currentView];
+            if (!view || !elementsArray) return;
+            elementsArray.forEach(el => {
+                const box = this.readCanvasBox(el.id);
+                if (!box) return;
+                const config = this.sizeConfigForElement(el, view, currentView);
+                if (!config) return;
+                if (box.x !== null) {
+                    config.x = box.x;
+                    el.x = box.x;
+                }
+                if (box.y !== null) {
+                    config.y = box.y;
+                    el.y = box.y;
+                }
+                if (box.width !== null) {
+                    config.width = box.width;
+                    el.width = box.width;
+                }
+                if (box.height !== null) {
+                    config.height = box.height;
+                    el.height = box.height;
+                }
+            });
+        },
+
+        snapshotElementSizes: function(elementsArray) {
+            return (elementsArray || []).map(el => ({
+                id: el.id,
+                type: el.type,
+                parent_id: el.parent_id,
+                width: el.width,
+                height: el.height,
+                rotation: el.rotation
+            }));
+        },
+
+        restoreElementSizes: function(sizeSnapshot, elementsArray, page, currentView) {
+            const view = page && page.views && page.views[currentView];
+            if (!view || !sizeSnapshot) return;
+            sizeSnapshot.forEach(saved => {
+                if (!(saved.width > 0) || !(saved.height > 0)) return;
+                const el = (elementsArray || []).find(item => item.id === saved.id) || saved;
+                if (el) {
+                    el.width = saved.width;
+                    el.height = saved.height;
+                    if (saved.rotation !== undefined) {
+                        el.rotation = saved.rotation;
+                    }
+                }
+                const config = this.sizeConfigForElement(el, view, currentView);
+                if (!config) return;
+                config.width = saved.width;
+                config.height = saved.height;
+                if (saved.rotation !== undefined) {
+                    config.rotation = saved.rotation;
+                }
+            });
+        },
+
         handleAlignment: function(action, selectedElement, elementsArray, page, currentView) {
+            // A manual resize can be visible on the canvas before the next full redraw.
+            // Copy that size into the saved config first so alignment cannot snap it back.
+            this.syncVisibleLayoutToConfig(elementsArray, page, currentView);
+            if (Editor.QuizStructure && Editor.QuizStructure.getViewElements) {
+                elementsArray = Editor.QuizStructure.getViewElements(page, currentView) || elementsArray;
+            }
+
             // Find the selected element in the view-specific elements array to get its correct coordinates for this view
             const viewElement = elementsArray.find(el => el.id === selectedElement.id);
             if (!viewElement) {
@@ -458,6 +583,8 @@
             
             console.log('[ContextMenu] Elements to align:', elementsToAlign.length, elementsToAlign.map(e => ({ id: e.id, type: e.type, x: e.x, y: e.y })));
             
+            const sizeSnapshot = this.snapshotElementSizes(elementsToAlign);
+
             // Update coordinates for each element that needs alignment
             elementsToAlign.forEach(el => {
                 const elementId = el.id;
@@ -632,6 +759,7 @@
                 }
             });
             
+            this.restoreElementSizes(sizeSnapshot, elementsToAlign, page, currentView);
             console.log('[ContextMenu] Alignment complete. Updated', elementsToAlign.length, 'elements');
         },
         

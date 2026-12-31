@@ -651,6 +651,8 @@ Editor.ElementRenderer = (function() {
                     QuestionTypes.Checkbox.ParticipantView.render(el, element, renderOptions);
                 } else if ((answerType === 'image' || answerType === 'image_click') && QuestionTypes.ImageClick && QuestionTypes.ImageClick.ParticipantView) {
                     QuestionTypes.ImageClick.ParticipantView.render(el, element, renderOptions);
+                } else if (answerType === 'draw' && QuestionTypes.Draw && QuestionTypes.Draw.ParticipantView) {
+                    QuestionTypes.Draw.ParticipantView.render(el, element, renderOptions);
                 } else if (answerType === 'stopwatch' && QuestionTypes.Stopwatch && QuestionTypes.Stopwatch.ParticipantView) {
                     QuestionTypes.Stopwatch.ParticipantView.render(el, element, renderOptions);
                 } else {
@@ -848,6 +850,8 @@ Editor.ElementRenderer = (function() {
                 // Check image_click first (before text) to ensure it's matched correctly
                 if ((answerType === 'image_click' || answerType === 'image') && QuestionTypes.ImageClick && QuestionTypes.ImageClick.ControlMockup) {
                     QuestionTypes.ImageClick.ControlMockup.render(el, mockOptions);
+                } else if (answerType === 'draw' && QuestionTypes.Draw && QuestionTypes.Draw.ControlMockup) {
+                    QuestionTypes.Draw.ControlMockup.render(el, mockOptions);
                 } else if (answerType === 'text' && QuestionTypes.Text && QuestionTypes.Text.ControlMockup) {
                     QuestionTypes.Text.ControlMockup.render(el, mockOptions);
                 } else if (answerType === 'radio' && QuestionTypes.Radio && QuestionTypes.Radio.ControlMockup) {

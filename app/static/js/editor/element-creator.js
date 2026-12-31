@@ -159,6 +159,9 @@
                 if (answerType === 'stopwatch') {
                     return { width: 370, height: 120 };
                 }
+                if (answerType === 'draw') {
+                    return { width: 380, height: 280 };
+                }
                 // Default for other types
                 return { width: 380, height: 175 };
             }
@@ -191,7 +194,7 @@
             const defaultAnswerDisplayX = 50;
             const defaultAnswerDisplayY = 200;
             const answerDisplayWidth = 600;
-            const answerDisplayHeight = 300;
+            const answerDisplayHeight = answerType === 'draw' ? 420 : 300;
             const answerDisplayPosition = page ? findNonOverlappingPosition(page, 'control', defaultAnswerDisplayX, defaultAnswerDisplayY, answerDisplayWidth, answerDisplayHeight, parentElement.id) : { x: defaultAnswerDisplayX, y: defaultAnswerDisplayY };
             
             const answerDisplayElement = {

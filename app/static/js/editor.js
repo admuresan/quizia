@@ -316,6 +316,9 @@ function updateElementConfigInQuiz(element) {
                 if (answerType === 'stopwatch') {
                     return { width: 370, height: 120 };
                 }
+                if (answerType === 'draw') {
+                    return { width: 380, height: 280 };
+                }
                 // Default for other types
                 return { width: 380, height: 175 };
             }

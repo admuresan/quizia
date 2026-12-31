@@ -1507,6 +1507,8 @@ function handleAnswerDisplayToggle(data) {
     // Render answers based on type
     if (answerType === 'image_click') {
         renderImageClickAnswersDisplay(contentContainer, answers, participants, data.imageSrc, visibleParticipantIds, controlAnswerVisible, correctAnswer);
+    } else if (answerType === 'draw') {
+        renderDrawAnswersDisplay(contentContainer, answers, participants, visibleParticipantIds, controlAnswerVisible, correctAnswer, answerVisibility);
     } else {
         renderTextAnswersDisplay(contentContainer, answers, participants, answerType, visibleParticipantIds, controlAnswerVisible, correctAnswer, !!data.anonymous);
     }
@@ -1615,6 +1617,103 @@ function renderTextAnswersDisplay(container, answers, participants, answerType, 
     }
     
     container.appendChild(answersList);
+}
+
+function resolveDrawPictureSrc(value) {
+    if (!value) return '';
+    if (typeof value === 'object') {
+        value = value.url || value.media_url || (value.filename ? '/api/media/serve/' + value.filename : '');
+    }
+    value = String(value || '');
+    if (!value) return '';
+    if (window.UrlUtils && window.UrlUtils.normalizeMediaUrl) {
+        return window.UrlUtils.normalizeMediaUrl(value);
+    }
+    if (window.appUrl && value.charAt(0) === '/') {
+        return window.appUrl(value);
+    }
+    return value;
+}
+
+function makeDrawPictureCard(src, label, borderColor) {
+    const card = document.createElement('div');
+    card.style.cssText = 'display: flex; flex-direction: column; align-items: center; gap: 0.5rem; min-width: 0;';
+    if (label) {
+        const caption = document.createElement('div');
+        caption.textContent = label;
+        caption.style.cssText = 'font-size: 1.1rem; font-weight: 600; color: #333;';
+        card.appendChild(caption);
+    }
+    const img = document.createElement('img');
+    img.src = src;
+    img.alt = label || 'Drawing';
+    img.style.cssText = 'max-width: 100%; max-height: 100%; object-fit: contain; border: 3px solid ' + (borderColor || '#2196F3') + '; border-radius: 8px; background: white;';
+    card.appendChild(img);
+    return card;
+}
+
+function renderDrawAnswersDisplay(container, answers, participants, visibleParticipantIds, controlAnswerVisible, correctAnswer, answerVisibility) {
+    const showAllDrawings = !!(answerVisibility && answerVisibility.showAllDrawings);
+    const correctSrc = controlAnswerVisible ? resolveDrawPictureSrc(correctAnswer) : '';
+    const submitted = Object.keys(participants || {}).filter(function (pid) {
+        return answers[pid] && answers[pid].answer;
+    });
+
+    const stage = document.createElement('div');
+    stage.style.cssText = 'display: flex; flex-direction: column; gap: 1rem; height: calc(100% - 4.5rem); min-height: 0;';
+
+    if (showAllDrawings) {
+        const grid = document.createElement('div');
+        grid.style.cssText = 'display: grid; grid-template-columns: repeat(auto-fit, minmax(180px, 1fr)); gap: 1rem; overflow: auto; flex: 1; min-height: 0;';
+        submitted.forEach(function (participantId) {
+            const participant = participants[participantId] || {};
+            grid.appendChild(makeDrawPictureCard(String(answers[participantId].answer), participant.name || 'Participant', '#2196F3'));
+        });
+        if (correctSrc) {
+            grid.appendChild(makeDrawPictureCard(correctSrc, 'Correct', '#00AA00'));
+        }
+        if (!submitted.length && !correctSrc) {
+            const empty = document.createElement('div');
+            empty.textContent = 'No drawings to display';
+            empty.style.cssText = 'color: #666; font-style: italic; padding: 2rem; text-align: center;';
+            grid.appendChild(empty);
+        }
+        stage.appendChild(grid);
+    } else {
+        const visibleId = (visibleParticipantIds || []).find(function (pid) {
+            return answers[pid] && answers[pid].answer;
+        });
+        const drawingSrc = visibleId ? String(answers[visibleId].answer) : '';
+        const drawingLabel = visibleId && participants[visibleId] ? (participants[visibleId].name || 'Participant') : '';
+
+        if (drawingSrc && correctSrc) {
+            const row = document.createElement('div');
+            row.style.cssText = 'display: flex; gap: 1.5rem; align-items: stretch; justify-content: center; flex: 1; min-height: 0;';
+            const left = makeDrawPictureCard(drawingSrc, drawingLabel, '#2196F3');
+            const right = makeDrawPictureCard(correctSrc, 'Correct', '#00AA00');
+            left.style.flex = '1';
+            right.style.flex = '1';
+            row.appendChild(left);
+            row.appendChild(right);
+            stage.appendChild(row);
+        } else if (drawingSrc) {
+            const single = makeDrawPictureCard(drawingSrc, drawingLabel, '#2196F3');
+            single.style.flex = '1';
+            single.style.minHeight = '0';
+            stage.appendChild(single);
+        } else if (correctSrc) {
+            const single = makeDrawPictureCard(correctSrc, 'Correct', '#00AA00');
+            single.style.flex = '1';
+            stage.appendChild(single);
+        } else {
+            const empty = document.createElement('div');
+            empty.textContent = 'No drawings to display';
+            empty.style.cssText = 'color: #666; font-style: italic; padding: 2rem; text-align: center;';
+            stage.appendChild(empty);
+        }
+    }
+
+    container.appendChild(stage);
 }
 
 function renderImageClickAnswersDisplay(container, answers, participants, imageSrc, visibleParticipantIds, controlAnswerVisible, correctAnswer) {

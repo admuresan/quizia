@@ -21,7 +21,13 @@ window.isAnswerOverlayVisible = isAnswerOverlayVisible;
 
 function syncAnswerDisplayToggles() {
     document.querySelectorAll('.answer-display-toggle').forEach(function (toggle) {
-        toggle.checked = isAnswerOverlayVisible(toggle.dataset.questionId);
+        const questionId = toggle.dataset.questionId;
+        if (toggle.dataset.drawGlobal === 'true') {
+            const visibility = window.answerVisibility && window.answerVisibility[questionId];
+            toggle.checked = isAnswerOverlayVisible(questionId) && !!(visibility && visibility.showAllDrawings);
+            return;
+        }
+        toggle.checked = isAnswerOverlayVisible(questionId);
     });
 }
 
@@ -45,6 +51,9 @@ function applyAnswerOverlay(overlay) {
         }
         if (storedVisibility.showOnMainImage !== undefined) {
             window.answerVisibility[questionId].showOnMainImage = !!storedVisibility.showOnMainImage;
+        }
+        if (storedVisibility.showAllDrawings !== undefined) {
+            window.answerVisibility[questionId].showAllDrawings = !!storedVisibility.showAllDrawings;
         }
     }
     syncAnswerDisplayToggles();
@@ -750,7 +759,7 @@ function loadPage() {
                 
                 // Get image source if image_click question (image is stored in the question element's properties)
                 let imageSrc = null;
-                if (answerType === 'image_click' && questionElement) {
+                if ((answerType === 'image_click' || answerType === 'draw') && questionElement) {
                     const properties = questionElement.properties || {};
                     imageSrc = properties.media_url || 
                               (properties.file_name ? '/api/media/serve/' + properties.file_name : null) ||
@@ -763,9 +772,10 @@ function loadPage() {
                 if (!window.answerVisibility[questionViewElement.id]) {
                     const allParticipantIds = Object.keys(participants || {});
                     window.answerVisibility[questionViewElement.id] = {
-                        visibleParticipants: new Set(allParticipantIds),
+                        visibleParticipants: answerType === 'draw' ? new Set() : new Set(allParticipantIds),
                         controlAnswerVisible: false,
-                        showOnMainImage: !!(questionElement && questionElement.question_config && questionElement.question_config.show_on_main_image)
+                        showOnMainImage: !!(questionElement && questionElement.question_config && questionElement.question_config.show_on_main_image),
+                        showAllDrawings: false
                     };
                 }
         
@@ -942,7 +952,7 @@ function updateAnswerDisplay(questionId) {
     
     // Get image source if image_click question (same as loadPage)
     let imageSrc = null;
-    if (answerType === 'image_click' && questionElement) {
+    if ((answerType === 'image_click' || answerType === 'draw') && questionElement) {
         const properties = questionElement.properties || {};
         imageSrc = properties.media_url || 
                   (properties.file_name ? '/api/media/serve/' + properties.file_name : null) ||
@@ -955,9 +965,10 @@ function updateAnswerDisplay(questionId) {
     if (!window.answerVisibility[questionViewElement.id]) {
         const allParticipantIds = Object.keys(participants || {});
         window.answerVisibility[questionViewElement.id] = {
-            visibleParticipants: new Set(allParticipantIds),
+            visibleParticipants: answerType === 'draw' ? new Set() : new Set(allParticipantIds),
             controlAnswerVisible: false,
-            showOnMainImage: !!(questionElement && questionElement.question_config && questionElement.question_config.show_on_main_image)
+            showOnMainImage: !!(questionElement && questionElement.question_config && questionElement.question_config.show_on_main_image),
+            showAllDrawings: false
         };
     }
     

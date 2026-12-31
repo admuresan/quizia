@@ -15,7 +15,9 @@ load_dotenv()
 # Browser clients still connect through APP_BASE_PATH + '/socket.io'.
 _app_root = os.environ.get('APPLICATION_ROOT', '') or ''
 _socketio_path = '/socket.io'
-socketio = SocketIO(cors_allowed_origins="*", path=_socketio_path)
+# Draw answers are stored as full-resolution PNG data URLs, so Socket.IO must accept large payloads.
+_socketio_max_buffer = 80 * 1024 * 1024
+socketio = SocketIO(cors_allowed_origins="*", path=_socketio_path, max_http_buffer_size=_socketio_max_buffer)
 
 def create_app():
     """Create and configure Flask application."""
@@ -64,9 +66,9 @@ def create_app():
     # eventlet has better WebSocket support, threading is fallback for Windows
     try:
         import eventlet
-        socketio.init_app(app, async_mode='eventlet', cors_allowed_origins="*")
+        socketio.init_app(app, async_mode='eventlet', cors_allowed_origins="*", max_http_buffer_size=_socketio_max_buffer)
     except ImportError:
-        socketio.init_app(app, async_mode='threading', cors_allowed_origins="*")
+        socketio.init_app(app, async_mode='threading', cors_allowed_origins="*", max_http_buffer_size=_socketio_max_buffer)
     
     # Restore rooms from disk on startup
     # In development (with reloader), only restore in the main process (not on reloads)

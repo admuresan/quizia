@@ -853,6 +853,8 @@ RuntimeRenderer.ElementRenderer = (function() {
             QuestionTypes.Checkbox.ParticipantView.render(el, element, renderOptions);
         } else if (answerType === 'image_click' && QuestionTypes.ImageClick && QuestionTypes.ImageClick.ParticipantView) {
             QuestionTypes.ImageClick.ParticipantView.render(el, element, renderOptions);
+        } else if (answerType === 'draw' && QuestionTypes.Draw && QuestionTypes.Draw.ParticipantView) {
+            QuestionTypes.Draw.ParticipantView.render(el, element, renderOptions);
         } else if (answerType === 'stopwatch' && QuestionTypes.Stopwatch && QuestionTypes.Stopwatch.ParticipantView) {
             QuestionTypes.Stopwatch.ParticipantView.render(el, element, renderOptions);
         } else {
@@ -880,7 +882,7 @@ RuntimeRenderer.ElementRenderer = (function() {
         const container = document.createElement('div');
         container.style.cssText = 'background-color: white; padding: 1rem; border-radius: 8px; box-shadow: 0 2px 4px rgba(0,0,0,0.1); width: 100%; height: 100%; box-sizing: border-box;';
         
-        if (answerType === 'image_click') {
+        if (answerType === 'image_click' || answerType === 'draw') {
             container.style.overflowY = 'auto';
             container.style.overflowX = 'hidden';
         }
@@ -908,6 +910,8 @@ RuntimeRenderer.ElementRenderer = (function() {
         // Check for image_click or image type (both should use image_click control view)
         if ((answerType === 'image_click' || answerType === 'image') && QuestionTypes.ImageClick && QuestionTypes.ImageClick.ControlView) {
             QuestionTypes.ImageClick.ControlView.render(container, renderOptions);
+        } else if (answerType === 'draw' && QuestionTypes.Draw && QuestionTypes.Draw.ControlView) {
+            QuestionTypes.Draw.ControlView.render(container, renderOptions);
         } else if (answerType === 'text' && QuestionTypes.Text && QuestionTypes.Text.ControlView) {
             QuestionTypes.Text.ControlView.render(container, renderOptions);
         } else if (answerType === 'radio' && QuestionTypes.Radio && QuestionTypes.Radio.ControlView) {

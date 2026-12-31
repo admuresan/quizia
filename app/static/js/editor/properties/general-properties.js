@@ -1319,6 +1319,9 @@
                                 if (answerType === 'stopwatch') {
                                     return { width: 370, height: 120 };
                                 }
+                                if (answerType === 'draw') {
+                                    return { width: 380, height: 280 };
+                                }
                                 // Default for other types
                                 return { width: 380, height: 175 };
                             }
@@ -1476,6 +1479,7 @@
                     { value: 'radio', label: 'Multiple Choice' },
                     { value: 'checkbox', label: 'Checkbox' },
                     { value: 'image_click', label: 'Image Click' },
+                    { value: 'draw', label: 'Draw' },
                     { value: 'stopwatch', label: 'Stopwatch' }
                 ];
                 
@@ -1507,6 +1511,17 @@
                     selectedElement.question_config.question_type = newType;
                     // Also update answer_type for backwards compatibility
                     selectedElement.answer_type = newType;
+
+                    if (newType === 'draw' && !selectedElement.question_config.draw_background) {
+                        const isImageQuestion = selectedElement.type === 'image' || selectedElement.media_type === 'image';
+                        const imageSrc = isImageQuestion
+                            ? (selectedElement.media_url || selectedElement.src ||
+                                (selectedElement.file_name ? '/api/media/serve/' + selectedElement.file_name : '') ||
+                                (selectedElement.filename ? '/api/media/serve/' + selectedElement.filename : ''))
+                            : '';
+                        selectedElement.question_config.draw_background = imageSrc ? 'picture' : 'blank';
+                        selectedElement.question_config.draw_background_image = imageSrc || '';
+                    }
                     
                     // Set default options for radio/checkbox
                     if (newType === 'radio' || newType === 'checkbox') {
@@ -1527,6 +1542,27 @@
                     // Save to quiz structure before autosave
                     if (self.updateElementPropertiesInQuiz) {
                         self.updateElementPropertiesInQuiz(selectedElement);
+                    }
+
+                    const currentQuizForSize = self.getCurrentQuiz && self.getCurrentQuiz();
+                    const currentPageIndexForSize = self.getCurrentPageIndex && self.getCurrentPageIndex();
+                    const currentPageForSize = currentQuizForSize && currentQuizForSize.pages && currentQuizForSize.pages[currentPageIndexForSize];
+                    const participantConfigs = currentPageForSize && currentPageForSize.views && currentPageForSize.views.participant && currentPageForSize.views.participant.local_element_configs;
+                    const answerInputConfig = participantConfigs && participantConfigs[selectedElement.id] && participantConfigs[selectedElement.id].answer_input_config;
+                    if (answerInputConfig) {
+                        const previousDefault = { width: 380, height: 175 };
+                        const drawDefault = { width: 380, height: 280 };
+                        const stopwatchDefault = { width: 370, height: 120 };
+                        const isGenericDefault = Number(answerInputConfig.width) === previousDefault.width && Number(answerInputConfig.height) === previousDefault.height;
+                        const isDrawDefault = Number(answerInputConfig.width) === drawDefault.width && Number(answerInputConfig.height) === drawDefault.height;
+                        const isStopwatchDefault = Number(answerInputConfig.width) === stopwatchDefault.width && Number(answerInputConfig.height) === stopwatchDefault.height;
+                        if (newType === 'draw' && (isGenericDefault || isStopwatchDefault)) {
+                            answerInputConfig.width = drawDefault.width;
+                            answerInputConfig.height = drawDefault.height;
+                        } else if (newType !== 'draw' && newType !== 'stopwatch' && isDrawDefault) {
+                            answerInputConfig.width = previousDefault.width;
+                            answerInputConfig.height = previousDefault.height;
+                        }
                     }
                     
                     // Child elements (answer_input, answer_display) inherit properties from parent
@@ -1842,6 +1878,54 @@
                             label.appendChild(document.createTextNode(option));
                             inputContainer.appendChild(label);
                         });
+                    } else if (currentType === 'draw') {
+                        const drawCorrect = document.createElement('div');
+                        drawCorrect.style.cssText = 'border: 2px solid #ddd; border-radius: 4px; padding: 0.5rem; background: #f9f9f9;';
+
+                        let currentSrc = '';
+                        if (typeof currentCorrectAnswer === 'string') {
+                            currentSrc = currentCorrectAnswer;
+                        } else if (currentCorrectAnswer && typeof currentCorrectAnswer === 'object') {
+                            currentSrc = currentCorrectAnswer.url || currentCorrectAnswer.media_url ||
+                                (currentCorrectAnswer.filename ? '/api/media/serve/' + currentCorrectAnswer.filename : '');
+                        }
+
+                        const preview = document.createElement('img');
+                        preview.alt = 'Correct answer picture';
+                        preview.style.cssText = 'max-width: 100%; max-height: 140px; object-fit: contain; display: ' + (currentSrc ? 'block' : 'none') + '; margin-bottom: 0.5rem; border: 1px solid #ccc; border-radius: 4px; background: white;';
+                        if (currentSrc) preview.src = normalizeMediaUrlSafe(currentSrc);
+                        drawCorrect.appendChild(preview);
+
+                        const hint = document.createElement('div');
+                        hint.style.cssText = 'font-size: 0.9rem; color: #666; margin-bottom: 0.5rem;';
+                        hint.textContent = currentSrc ? 'Correct answer picture' : 'Upload or choose the correct answer picture';
+                        drawCorrect.appendChild(hint);
+
+                        const chooseBtn = document.createElement('button');
+                        chooseBtn.type = 'button';
+                        chooseBtn.textContent = currentSrc ? 'Change picture' : 'Choose picture';
+                        chooseBtn.style.cssText = 'padding: 0.4rem 0.8rem; cursor: pointer;';
+                        chooseBtn.onclick = function () {
+                            if (!(window.Editor && Editor.MediaModal && Editor.MediaModal.open) && !(window.MediaModal && window.MediaModal.open)) {
+                                return;
+                            }
+                            const openModal = (window.Editor && Editor.MediaModal && Editor.MediaModal.open)
+                                ? Editor.MediaModal.open.bind(Editor.MediaModal)
+                                : window.MediaModal.open.bind(window.MediaModal);
+                            openModal(function (selectedMedia) {
+                                if (!selectedMedia || selectedMedia.media_type !== 'image') return;
+                                const value = selectedMedia.url || (selectedMedia.filename ? '/api/media/serve/' + selectedMedia.filename : '');
+                                if (!value) return;
+                                saveCorrectAnswer(value);
+                                self.autosaveQuiz();
+                                preview.src = normalizeMediaUrlSafe(value);
+                                preview.style.display = 'block';
+                                hint.textContent = 'Correct answer picture';
+                                chooseBtn.textContent = 'Change picture';
+                            }, 'images');
+                        };
+                        drawCorrect.appendChild(chooseBtn);
+                        inputContainer.appendChild(drawCorrect);
                     } else if (currentType === 'image_click') {
                         // Image click - show image and allow clicking to set coordinates
                         const imageContainer = document.createElement('div');
@@ -2144,6 +2228,115 @@
             Editor.PropertiesPanel.renderCounterProperties.call(self, container, selectedElement);
         }
         
+        // Draw background lives on the participant answer element
+        if (selectedElement.type === 'answer_input' && selectedElement.parent_id) {
+            const currentQuizForDraw = self.getCurrentQuiz && self.getCurrentQuiz();
+            const currentPageIndexForDraw = self.getCurrentPageIndex && self.getCurrentPageIndex();
+            const pageForDraw = currentQuizForDraw && currentQuizForDraw.pages && currentQuizForDraw.pages[currentPageIndexForDraw];
+            const parentQuestion = pageForDraw && pageForDraw.elements && pageForDraw.elements[selectedElement.parent_id];
+            const parentType = parentQuestion && ((parentQuestion.question_config && parentQuestion.question_config.question_type) || parentQuestion.answer_type);
+            if (parentQuestion && parentType === 'draw') {
+                if (!parentQuestion.question_config) parentQuestion.question_config = {};
+                const drawBgGroup = document.createElement('div');
+                drawBgGroup.className = 'property-group';
+                const drawBgLabel = document.createElement('label');
+                drawBgLabel.textContent = 'Drawing background';
+                drawBgGroup.appendChild(drawBgLabel);
+
+                const parentIsImage = parentQuestion.type === 'image' || parentQuestion.media_type === 'image';
+                const parentImageSrc = parentIsImage
+                    ? (parentQuestion.media_url || parentQuestion.src ||
+                        (parentQuestion.file_name ? '/api/media/serve/' + parentQuestion.file_name : '') ||
+                        (parentQuestion.filename ? '/api/media/serve/' + parentQuestion.filename : '') ||
+                        ((parentQuestion.properties && (parentQuestion.properties.media_url || parentQuestion.properties.src)) || ''))
+                    : '';
+                let currentMode = parentQuestion.question_config.draw_background || '';
+                if (!currentMode) currentMode = parentImageSrc ? 'picture' : 'blank';
+                let currentPicture = parentQuestion.question_config.draw_background_image || parentImageSrc || '';
+
+                const saveDrawBackground = (mode, picture) => {
+                    parentQuestion.question_config.draw_background = mode;
+                    parentQuestion.question_config.draw_background_image = mode === 'picture' ? (picture || '') : '';
+                    if (self.updateElementPropertiesInQuiz) {
+                        self.updateElementPropertiesInQuiz(parentQuestion);
+                    }
+                    self.renderCanvas();
+                    self.autosaveQuiz();
+                };
+
+                const modeRow = document.createElement('div');
+                modeRow.style.cssText = 'display: flex; flex-direction: column; gap: 0.35rem; margin-top: 0.4rem;';
+
+                const blankLabel = document.createElement('label');
+                blankLabel.style.cssText = 'display: flex; align-items: center; gap: 0.4rem; cursor: pointer;';
+                const blankRadio = document.createElement('input');
+                blankRadio.type = 'radio';
+                blankRadio.name = 'draw-background-' + selectedElement.id;
+                blankRadio.checked = currentMode !== 'picture';
+                blankRadio.onchange = () => {
+                    if (blankRadio.checked) {
+                        pictureBox.style.display = 'none';
+                        saveDrawBackground('blank', '');
+                    }
+                };
+                blankLabel.appendChild(blankRadio);
+                blankLabel.appendChild(document.createTextNode('Blank canvas'));
+                modeRow.appendChild(blankLabel);
+
+                const pictureLabel = document.createElement('label');
+                pictureLabel.style.cssText = 'display: flex; align-items: center; gap: 0.4rem; cursor: pointer;';
+                const pictureRadio = document.createElement('input');
+                pictureRadio.type = 'radio';
+                pictureRadio.name = 'draw-background-' + selectedElement.id;
+                pictureRadio.checked = currentMode === 'picture';
+                pictureRadio.onchange = () => {
+                    if (pictureRadio.checked) {
+                        pictureBox.style.display = 'block';
+                        saveDrawBackground('picture', currentPicture);
+                    }
+                };
+                pictureLabel.appendChild(pictureRadio);
+                pictureLabel.appendChild(document.createTextNode('Picture'));
+                modeRow.appendChild(pictureLabel);
+                drawBgGroup.appendChild(modeRow);
+
+                const pictureBox = document.createElement('div');
+                pictureBox.style.cssText = 'margin-top: 0.5rem; display: ' + (currentMode === 'picture' ? 'block' : 'none') + ';';
+                const picturePreview = document.createElement('img');
+                picturePreview.alt = 'Drawing background';
+                picturePreview.style.cssText = 'max-width: 100%; max-height: 120px; object-fit: contain; display: ' + (currentPicture ? 'block' : 'none') + '; margin-bottom: 0.4rem; border: 1px solid #ccc; border-radius: 4px; background: white;';
+                if (currentPicture) picturePreview.src = normalizeMediaUrlSafe(currentPicture);
+                pictureBox.appendChild(picturePreview);
+
+                const choosePictureBtn = document.createElement('button');
+                choosePictureBtn.type = 'button';
+                choosePictureBtn.textContent = currentPicture ? 'Change picture' : 'Choose picture';
+                choosePictureBtn.style.cssText = 'padding: 0.4rem 0.8rem; cursor: pointer;';
+                choosePictureBtn.onclick = function () {
+                    const openModal = (window.Editor && Editor.MediaModal && Editor.MediaModal.open)
+                        ? Editor.MediaModal.open.bind(Editor.MediaModal)
+                        : null;
+                    if (!openModal) return;
+                    openModal(function (selectedMedia) {
+                        if (!selectedMedia || selectedMedia.media_type !== 'image') return;
+                        const value = selectedMedia.url || (selectedMedia.filename ? '/api/media/serve/' + selectedMedia.filename : '');
+                        if (!value) return;
+                        currentPicture = value;
+                        pictureRadio.checked = true;
+                        blankRadio.checked = false;
+                        pictureBox.style.display = 'block';
+                        picturePreview.src = normalizeMediaUrlSafe(value);
+                        picturePreview.style.display = 'block';
+                        choosePictureBtn.textContent = 'Change picture';
+                        saveDrawBackground('picture', value);
+                    }, 'images');
+                };
+                pictureBox.appendChild(choosePictureBtn);
+                drawBgGroup.appendChild(pictureBox);
+                container.appendChild(drawBgGroup);
+            }
+        }
+
         // Delete button
         const deleteGroup = document.createElement('div');
         deleteGroup.className = 'property-group';

@@ -307,7 +307,9 @@
                             timer_start_method: questionConfig.timer_start_method || 'user',
                             anonymous_answers: !!questionConfig.anonymous_answers,
                             options_from_question_id: questionConfig.options_from_question_id || '',
-                            show_on_main_image: !!questionConfig.show_on_main_image
+                            show_on_main_image: !!questionConfig.show_on_main_image,
+                            draw_background: questionConfig.draw_background || '',
+                            draw_background_image: questionConfig.draw_background_image || ''
                         }
                     };
                     result.push(answerDisplayElement);
@@ -366,7 +368,9 @@
                     timer_start_method: questionConfig.timer_start_method || 'user',
                     anonymous_answers: !!questionConfig.anonymous_answers,
                     options_from_question_id: questionConfig.options_from_question_id || '',
-                    show_on_main_image: !!questionConfig.show_on_main_image
+                    show_on_main_image: !!questionConfig.show_on_main_image,
+                    draw_background: questionConfig.draw_background || '',
+                    draw_background_image: questionConfig.draw_background_image || ''
                 }
             };
             
@@ -391,6 +395,9 @@
                 function getDefaultAnswerInputDimensions(answerType) {
                     if (answerType === 'stopwatch') {
                         return { width: 370, height: 120 };
+                    }
+                    if (answerType === 'draw') {
+                        return { width: 380, height: 280 };
                     }
                     // Default for other types - MUST match other files for consistency
                     return { width: 380, height: 175 };
@@ -453,7 +460,9 @@
                             timer_start_method: questionConfig.timer_start_method || 'user',
                             anonymous_answers: !!questionConfig.anonymous_answers,
                             options_from_question_id: questionConfig.options_from_question_id || '',
-                            show_on_main_image: !!questionConfig.show_on_main_image
+                            show_on_main_image: !!questionConfig.show_on_main_image,
+                            draw_background: questionConfig.draw_background || '',
+                            draw_background_image: questionConfig.draw_background_image || ''
                         }
                     };
                 result.push(answerInputElement);
@@ -741,6 +750,21 @@
                     elementData.question_config.show_on_main_image = !!(incomingConfig.show_on_main_image || element.show_on_main_image);
                 } else {
                     elementData.question_config.show_on_main_image = !!existingConfig.show_on_main_image;
+                }
+            }
+
+            if (questionType === 'draw') {
+                const incomingConfig = element.question_config || {};
+                const existingConfig = (existingElement && existingElement.question_config) || {};
+                if (Object.prototype.hasOwnProperty.call(incomingConfig, 'draw_background') || element.draw_background !== undefined) {
+                    elementData.question_config.draw_background = incomingConfig.draw_background || element.draw_background || '';
+                } else {
+                    elementData.question_config.draw_background = existingConfig.draw_background || '';
+                }
+                if (Object.prototype.hasOwnProperty.call(incomingConfig, 'draw_background_image') || element.draw_background_image !== undefined) {
+                    elementData.question_config.draw_background_image = incomingConfig.draw_background_image || element.draw_background_image || '';
+                } else {
+                    elementData.question_config.draw_background_image = existingConfig.draw_background_image || '';
                 }
             }
 
