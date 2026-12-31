@@ -307,7 +307,7 @@ QuestionTypes.Draw.ParticipantView = (function() {
     }
 
     function render(container, element, options) {
-        const questionId = element.parent_id;
+        const questionId = element.question_id || element.parent_id;
         const question = options.question || null;
         const questionTitle = options.questionTitle || '';
         const submittedAnswer = options.submittedAnswer || null;

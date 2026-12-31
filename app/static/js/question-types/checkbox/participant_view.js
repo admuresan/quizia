@@ -10,7 +10,7 @@ QuestionTypes.Checkbox.ParticipantView = (function() {
     
     function render(container, element, options) {
         const options_list = element.options || [];
-        const questionId = element.parent_id;
+        const questionId = element.question_id || element.parent_id;
         const questionTitle = options.questionTitle || '';
         const submittedAnswer = options.submittedAnswer || null;
         const insideContainer = options.insideContainer !== undefined ? options.insideContainer : true;

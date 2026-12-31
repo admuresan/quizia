@@ -38,6 +38,22 @@
             if (props && typeof props.id === 'string' && props.id && !SPECIAL_IDS.has(props.id)) {
                 ids.add(props.id);
             }
+            const questions = elements[id] && elements[id].questions;
+            if (Array.isArray(questions)) {
+                questions.forEach((question) => {
+                    if (question && typeof question.id === 'string' && question.id && !SPECIAL_IDS.has(question.id)) {
+                        ids.add(question.id);
+                    }
+                    const sourceId = question && question.options_from_question_id;
+                    if (typeof sourceId === 'string' && sourceId && !SPECIAL_IDS.has(sourceId)) {
+                        ids.add(sourceId);
+                    }
+                });
+            }
+            const sourceId = elements[id] && elements[id].question_config && elements[id].question_config.options_from_question_id;
+            if (typeof sourceId === 'string' && sourceId && !SPECIAL_IDS.has(sourceId)) {
+                ids.add(sourceId);
+            }
         });
 
         VIEW_NAMES.forEach((viewName) => {

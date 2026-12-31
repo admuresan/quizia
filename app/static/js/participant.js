@@ -379,17 +379,29 @@ document.addEventListener('DOMContentLoaded', () => {
     socket.on('element_appearance_control', (data) => {
         if (data.element_id && data.visible !== undefined) {
             // Find the question container by element_id
-            const questionContainer = document.getElementById(`question-${data.element_id}`);
-            if (questionContainer) {
-                // This is a question element - show or hide its answer container
-                if (data.visible) {
-                    questionContainer.style.display = 'flex';
-                    questionContainer.style.visibility = 'visible';
-                } else {
-                    questionContainer.style.display = 'none';
-                    questionContainer.style.visibility = 'hidden';
+            const questionIds = [];
+            if (window.QuestionUtils && quiz && quiz.pages) {
+                const page = quiz.pages[typeof currentPageIndex !== 'undefined' ? currentPageIndex : 0] || quiz.pages[0];
+                const parent = page && page.elements && page.elements[data.element_id];
+                if (parent) {
+                    QuestionUtils.questionsForElement(parent, data.element_id).forEach(function (item) {
+                        questionIds.push(item.id);
+                    });
                 }
             }
+            if (!questionIds.length) questionIds.push(data.element_id);
+            questionIds.forEach(function (questionId) {
+                const questionContainer = document.getElementById(`question-${questionId}`);
+                if (questionContainer) {
+                    if (data.visible) {
+                        questionContainer.style.display = 'flex';
+                        questionContainer.style.visibility = 'visible';
+                    } else {
+                        questionContainer.style.display = 'none';
+                        questionContainer.style.visibility = 'hidden';
+                    }
+                }
+            });
         }
     });
     
@@ -398,12 +410,24 @@ document.addEventListener('DOMContentLoaded', () => {
     socket.on('element_appearance_changed', (data) => {
         if (data.element_id && data.visible !== undefined && data.visible) {
             // Find the question container by element_id
-            const questionContainer = document.getElementById(`question-${data.element_id}`);
-            if (questionContainer) {
-                // Question element appeared on display page - show its answer container
-                questionContainer.style.display = 'flex';
-                questionContainer.style.visibility = 'visible';
+            const questionIds = [];
+            if (window.QuestionUtils && quiz && quiz.pages) {
+                const page = quiz.pages[typeof currentPageIndex !== 'undefined' ? currentPageIndex : 0] || quiz.pages[0];
+                const parent = page && page.elements && page.elements[data.element_id];
+                if (parent) {
+                    QuestionUtils.questionsForElement(parent, data.element_id).forEach(function (item) {
+                        questionIds.push(item.id);
+                    });
+                }
             }
+            if (!questionIds.length) questionIds.push(data.element_id);
+            questionIds.forEach(function (questionId) {
+                const questionContainer = document.getElementById(`question-${questionId}`);
+                if (questionContainer) {
+                    questionContainer.style.display = 'flex';
+                    questionContainer.style.visibility = 'visible';
+                }
+            });
         }
     });
     
@@ -587,7 +611,23 @@ function renderPage(pageIndex, page) {
     // Get question elements from display view (for question data)
     if (Editor && Editor.QuizStructure && Editor.QuizStructure.getViewElements) {
         const displayElements = Editor.QuizStructure.getViewElements(page, 'display');
-        questionElements = displayElements.filter(el => el.is_question);
+        if (window.QuestionUtils && QuestionUtils.pageQuestions) {
+            questionElements = QuestionUtils.pageQuestions(page).map(function (item) {
+                const parent = displayElements.find(function (el) { return el.id === item.elementId; }) || item.element || {};
+                return Object.assign({}, parent, {
+                    id: item.id,
+                    element_id: item.elementId,
+                    is_question: true,
+                    question_title: item.config.question_title || '',
+                    question_config: item.config,
+                    question_type: item.config.question_type || 'text',
+                    answer_type: item.config.question_type || 'text',
+                    options: item.config.options || []
+                });
+            });
+        } else {
+            questionElements = displayElements.filter(el => el.is_question);
+        }
         
         // Get participant view elements (includes dynamically generated answer_input elements)
         // Filter out any question elements that might have slipped through (they shouldn't be rendered)
@@ -602,11 +642,20 @@ function renderPage(pageIndex, page) {
     }
     
     // Get questions in appearance order
-    const orderedQuestions = appearanceOrder.length > 0
-        ? appearanceOrder
-            .map(id => questionElements.find(el => el.id === id))
-            .filter(el => el)
-        : questionElements;
+    let orderedQuestions = questionElements;
+    if (appearanceOrder.length > 0) {
+        orderedQuestions = [];
+        appearanceOrder.forEach(function (id) {
+            questionElements.forEach(function (question) {
+                if ((question.element_id || question.id) === id && orderedQuestions.indexOf(question) === -1) {
+                    orderedQuestions.push(question);
+                }
+            });
+        });
+        questionElements.forEach(function (question) {
+            if (orderedQuestions.indexOf(question) === -1) orderedQuestions.push(question);
+        });
+    }
     
     // Function to show a question and its answer box
     const showQuestion = (questionId) => {
@@ -631,7 +680,7 @@ function renderPage(pageIndex, page) {
         // Find the answer_input element for this question from participant view elements
         // answer_input elements are dynamically generated by getViewElements and have parent_id pointing to the question
         let answerInput = participantElements.find(el => 
-            el.type === 'answer_input' && el.parent_id === question.id
+            el.type === 'answer_input' && (el.question_id || el.parent_id) === question.id
         );
         
         // Get answer type

@@ -411,6 +411,21 @@
                 element.font_size = 16;
                 element.text_color = '#000000';
                 element.background_color = 'transparent';
+            } else if (type === 'music_timer') {
+                element.width = 220;
+                element.height = 140;
+                element.media_type = 'audio';
+                element.fill_color = '#ddd';
+                element.border_color = '#999';
+                element.border_width = 2;
+                element.properties = {
+                    shape: 'rectangle',
+                    fill_color: '#ddd',
+                    border_color: '#999',
+                    border_width: 2,
+                    media_type: 'audio',
+                    play_controls: []
+                };
             } else if (type === 'counter') {
                 element.width = 200;
                 element.height = 100;
@@ -440,6 +455,21 @@
                     currentQuiz.pages[currentPageIndex] = updatedPage;
                 } else {
                     console.error('[ElementCreator] Failed to update page - quiz or pages array is null');
+                }
+                if (type === 'music_timer') {
+                    const pageAfter = currentQuiz.pages[currentPageIndex];
+                    if (pageAfter && pageAfter.views && pageAfter.views.control) {
+                        if (!pageAfter.views.control.local_element_configs[element.id]) {
+                            pageAfter.views.control.local_element_configs[element.id] = { config: {} };
+                        }
+                        pageAfter.views.control.local_element_configs[element.id].control_config = {
+                            x: 50,
+                            y: 80,
+                            width: 280,
+                            height: 140,
+                            rotation: 0
+                        };
+                    }
                 }
             } else {
                 console.error('[ElementCreator] QuizStructure.setPageElement not available');

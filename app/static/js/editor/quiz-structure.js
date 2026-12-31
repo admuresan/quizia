@@ -263,57 +263,78 @@
                 }
             }
             
+            const elementQuestions = (window.QuestionUtils && window.QuestionUtils.questionsForElement)
+                ? window.QuestionUtils.questionsForElement(elementData, elementId)
+                : (elementData.is_question ? [{ id: elementId, config: questionConfig, index: 0 }] : []);
+
+            function questionChildLayout(configKey, questionId, fallback) {
+                const isPrimary = !window.QuestionUtils || window.QuestionUtils.isPrimaryQuestion(elementId, questionId);
+                if (isPrimary) {
+                    return localConfig[configKey] || fallback || {};
+                }
+                const extra = localConfig.question_child_configs && localConfig.question_child_configs[questionId];
+                return (extra && extra[configKey]) || fallback || {};
+            }
+
             // For control view: Do NOT include main elements, only generate control-specific child elements
             if (viewName === 'control') {
                 // Only generate child elements for control view, don't add main elements
                 if (elementData.is_question) {
-                    // Generate answer_display element from parent question
-                    // Read position/size from answer_display_config in local_element_configs[elementId]
-                    // Structure: local_element_configs[elementId].answer_display_config = { x, y, width, height, rotation }
-                    const answerDisplayConfig = localConfig.answer_display_config;
-                    
-                    if (!answerDisplayConfig) {
-                        console.warn('[QuizStructure] No answer_display_config found for question element:', elementId, 'localConfig:', localConfig);
-                    }
-                    
-                    // Use coordinates directly from answer_display_config (absolute pixel values from top-left of canvas)
-                    // Coordinates are stored as absolute pixel values relative to the canvas (0,0 = top-left corner)
-                    const x = answerDisplayConfig && answerDisplayConfig.x !== undefined && answerDisplayConfig.x !== null ? answerDisplayConfig.x : 0;
-                    const y = answerDisplayConfig && answerDisplayConfig.y !== undefined && answerDisplayConfig.y !== null ? answerDisplayConfig.y : 0;
-                    const width = answerDisplayConfig && answerDisplayConfig.width !== undefined && answerDisplayConfig.width !== null ? answerDisplayConfig.width : 600;
-                    const height = answerDisplayConfig && answerDisplayConfig.height !== undefined && answerDisplayConfig.height !== null ? answerDisplayConfig.height : 300;
-                    const rotation = answerDisplayConfig && answerDisplayConfig.rotation !== undefined && answerDisplayConfig.rotation !== null ? answerDisplayConfig.rotation : 0;
-                    
-                    const answerDisplayElement = {
-                        id: `${elementId}-answer-display`,
-                        type: 'answer_display',
-                        parent_id: elementId,
-                        view: 'control',
-                        ...properties, // Inherit properties from parent
-                        ...(elementData.content ? { content: elementData.content } : {}),
-                        x: x,
-                        y: y,
-                        width: width,
-                        height: height,
-                        rotation: rotation,
-                        layer_order: elementData.layer_order || 1, // Inherit layer_order from parent
-                        question_type: questionConfig.question_type || 'text',
-                        answer_type: questionConfig.question_type || 'text',
-                        options: questionConfig.options || [],
-                        // Add question_config for properties panel compatibility (including timer_start_method)
-                        question_config: {
-                            question_type: questionConfig.question_type || 'text',
-                            options: questionConfig.options || [],
-                            timer_start_method: questionConfig.timer_start_method || 'user',
-                            anonymous_answers: !!questionConfig.anonymous_answers,
-                            options_from_question_id: questionConfig.options_from_question_id || '',
-                            show_on_main_image: !!questionConfig.show_on_main_image,
-                            draw_background: questionConfig.draw_background || '',
-                            draw_background_image: questionConfig.draw_background_image || ''
+                    elementQuestions.forEach(function (questionItem, questionIndex) {
+                        const itemConfig = questionItem.config || {};
+                        const isPrimary = questionItem.id === elementId;
+                        const fallbackDisplay = {
+                            x: 0,
+                            y: questionIndex * 320,
+                            width: 600,
+                            height: (itemConfig.question_type === 'draw') ? 420 : 300,
+                            rotation: 0
+                        };
+                        const answerDisplayConfig = questionChildLayout('answer_display_config', questionItem.id, isPrimary ? null : fallbackDisplay);
+                        if (isPrimary && !localConfig.answer_display_config) {
+                            console.warn('[QuizStructure] No answer_display_config found for question element:', elementId, 'localConfig:', localConfig);
                         }
-                    };
-                    result.push(answerDisplayElement);
+                        const x = answerDisplayConfig.x !== undefined && answerDisplayConfig.x !== null ? answerDisplayConfig.x : fallbackDisplay.x;
+                        const y = answerDisplayConfig.y !== undefined && answerDisplayConfig.y !== null ? answerDisplayConfig.y : fallbackDisplay.y;
+                        const width = answerDisplayConfig.width !== undefined && answerDisplayConfig.width !== null ? answerDisplayConfig.width : fallbackDisplay.width;
+                        const height = answerDisplayConfig.height !== undefined && answerDisplayConfig.height !== null ? answerDisplayConfig.height : fallbackDisplay.height;
+                        const rotation = answerDisplayConfig.rotation !== undefined && answerDisplayConfig.rotation !== null ? answerDisplayConfig.rotation : 0;
+                        result.push({
+                            id: (window.QuestionUtils && window.QuestionUtils.answerChildId)
+                                ? window.QuestionUtils.answerChildId(elementId, questionItem.id, 'display')
+                                : (isPrimary ? `${elementId}-answer-display` : `${questionItem.id}-answer-display`),
+                            type: 'answer_display',
+                            parent_id: elementId,
+                            question_id: questionItem.id,
+                            view: 'control',
+                            ...properties,
+                            ...(elementData.content ? { content: elementData.content } : {}),
+                            x: x,
+                            y: y,
+                            width: width,
+                            height: height,
+                            rotation: rotation,
+                            layer_order: elementData.layer_order || 1,
+                            question_type: itemConfig.question_type || 'text',
+                            answer_type: itemConfig.question_type || 'text',
+                            options: itemConfig.options || [],
+                            question_config: {
+                                question_type: itemConfig.question_type || 'text',
+                                question_title: itemConfig.question_title || '',
+                                options: itemConfig.options || [],
+                                timer_start_method: itemConfig.timer_start_method || 'user',
+                                timer_play_control_id: itemConfig.timer_play_control_id || '',
+                                anonymous_answers: !!itemConfig.anonymous_answers,
+                                options_from_question_id: itemConfig.options_from_question_id || '',
+                                show_on_main_image: !!itemConfig.show_on_main_image,
+                                draw_background: itemConfig.draw_background || '',
+                                draw_background_image: itemConfig.draw_background_image || ''
+                            }
+                        });
+                    });
                 }
+                // Music Timer play controls live in the Element Visibility panel,
+                // in the same order as the visibility list. No separate control element.
                 // Audio/video elements are controlled via play/pause button in visibility panel
                 // No separate control element needed
                 // Skip all other main elements for control view (including appearance_control - handled separately)
@@ -332,6 +353,9 @@
                 element_name: elementData.element_name || null,
                 // Merge properties into element
                 ...properties,
+                // Keep the saved property bag too. Counter rendering and the
+                // properties pane read element.properties, not only the flattened fields.
+                properties: { ...properties },
                 // Top-level content is the saved rich text; properties.content can lag behind
                 ...(elementData.content ? { content: elementData.content } : {}),
                 // Add positioning from local config (absolute pixel values from top-left of canvas)
@@ -367,12 +391,16 @@
                     question_correct_answer: questionConfig.question_correct_answer || '',
                     options: questionConfig.options || [],
                     timer_start_method: questionConfig.timer_start_method || 'user',
+                    timer_play_control_id: questionConfig.timer_play_control_id || '',
                     anonymous_answers: !!questionConfig.anonymous_answers,
                     options_from_question_id: questionConfig.options_from_question_id || '',
                     show_on_main_image: !!questionConfig.show_on_main_image,
                     draw_background: questionConfig.draw_background || '',
                     draw_background_image: questionConfig.draw_background_image || ''
-                }
+                },
+                questions: elementQuestions.map(function (item) {
+                    return Object.assign({ id: item.id }, item.config || {});
+                })
             };
             
             // For participant view, skip question elements (they shouldn't be rendered as main elements)
@@ -386,75 +414,68 @@
             
             // Generate child elements from parent element data (not separate entries)
             if (viewName === 'participant' && elementData.is_question) {
-                // Generate answer_input element from parent question
-                // Read position/size from answer_input_config in local_element_configs (absolute pixel values)
-                const answerInputConfig = localConfig.answer_input_config || {};
-                
-                // Get default dimensions based on question type (only used as last resort)
-                // MUST match defaults in editor.js, element-creator.js, and general-properties.js
-                const questionType = questionConfig.question_type || 'text';
-                function getDefaultAnswerInputDimensions(answerType) {
-                    if (answerType === 'stopwatch') {
-                        return { width: 370, height: 120 };
-                    }
-                    if (answerType === 'draw') {
-                        return { width: 380, height: 280 };
-                    }
-                    // Default for other types - MUST match other files for consistency
-                    return { width: 380, height: 175 };
-                }
-                const defaultDims = getDefaultAnswerInputDimensions(questionType);
-                
-                // Answer input layout lives in answer_input_config. Parent properties
-                // must not override a size or position the quizmaster already set.
-                const width = (answerInputConfig.width !== undefined && answerInputConfig.width !== null)
-                    ? answerInputConfig.width
-                    : defaultDims.width;
-                
-                const height = (answerInputConfig.height !== undefined && answerInputConfig.height !== null)
-                    ? answerInputConfig.height
-                    : defaultDims.height;
-                
-                const x = (answerInputConfig.x !== undefined && answerInputConfig.x !== null)
-                    ? answerInputConfig.x
-                    : 0;
-                
-                const y = (answerInputConfig.y !== undefined && answerInputConfig.y !== null)
-                    ? answerInputConfig.y
-                    : 0;
-                
-                const rotation = (answerInputConfig.rotation !== undefined && answerInputConfig.rotation !== null)
-                    ? answerInputConfig.rotation
-                    : 0;
-                
-                    const answerInputElement = {
-                        id: `${elementId}-answer-input`,
+                elementQuestions.forEach(function (questionItem, questionIndex) {
+                    const itemConfig = questionItem.config || {};
+                    const isPrimary = questionItem.id === elementId;
+                    const questionType = itemConfig.question_type || 'text';
+                    const defaultDims = (window.QuestionUtils && window.QuestionUtils.defaultAnswerInputDimensions)
+                        ? window.QuestionUtils.defaultAnswerInputDimensions(questionType)
+                        : { width: 380, height: questionType === 'draw' ? 280 : (questionType === 'stopwatch' ? 120 : 175) };
+                    const fallbackInput = {
+                        x: 5,
+                        y: questionIndex * (defaultDims.height + 20),
+                        width: defaultDims.width,
+                        height: defaultDims.height,
+                        rotation: 0
+                    };
+                    const answerInputConfig = questionChildLayout('answer_input_config', questionItem.id, isPrimary ? (localConfig.answer_input_config || {}) : fallbackInput);
+                    const width = (answerInputConfig.width !== undefined && answerInputConfig.width !== null)
+                        ? answerInputConfig.width
+                        : defaultDims.width;
+                    const height = (answerInputConfig.height !== undefined && answerInputConfig.height !== null)
+                        ? answerInputConfig.height
+                        : defaultDims.height;
+                    const x = (answerInputConfig.x !== undefined && answerInputConfig.x !== null)
+                        ? answerInputConfig.x
+                        : (isPrimary ? 0 : fallbackInput.x);
+                    const y = (answerInputConfig.y !== undefined && answerInputConfig.y !== null)
+                        ? answerInputConfig.y
+                        : (isPrimary ? 0 : fallbackInput.y);
+                    const rotation = (answerInputConfig.rotation !== undefined && answerInputConfig.rotation !== null)
+                        ? answerInputConfig.rotation
+                        : 0;
+                    result.push({
+                        id: (window.QuestionUtils && window.QuestionUtils.answerChildId)
+                            ? window.QuestionUtils.answerChildId(elementId, questionItem.id, 'input')
+                            : (isPrimary ? `${elementId}-answer-input` : `${questionItem.id}-answer-input`),
                         type: 'answer_input',
                         parent_id: elementId,
+                        question_id: questionItem.id,
                         view: 'participant',
-                        ...properties, // Inherit properties from parent
+                        ...properties,
                         x: x,
                         y: y,
                         width: width,
                         height: height,
                         rotation: rotation,
-                        layer_order: elementData.layer_order || 1, // Inherit layer_order from parent
+                        layer_order: elementData.layer_order || 1,
                         question_type: questionType,
                         answer_type: questionType,
-                        options: questionConfig.options || [],
-                        // Add question_config for properties panel compatibility (including timer_start_method)
+                        options: itemConfig.options || [],
                         question_config: {
                             question_type: questionType,
-                            options: questionConfig.options || [],
-                            timer_start_method: questionConfig.timer_start_method || 'user',
-                            anonymous_answers: !!questionConfig.anonymous_answers,
-                            options_from_question_id: questionConfig.options_from_question_id || '',
-                            show_on_main_image: !!questionConfig.show_on_main_image,
-                            draw_background: questionConfig.draw_background || '',
-                            draw_background_image: questionConfig.draw_background_image || ''
+                            question_title: itemConfig.question_title || '',
+                            options: itemConfig.options || [],
+                            timer_start_method: itemConfig.timer_start_method || 'user',
+                            timer_play_control_id: itemConfig.timer_play_control_id || '',
+                            anonymous_answers: !!itemConfig.anonymous_answers,
+                            options_from_question_id: itemConfig.options_from_question_id || '',
+                            show_on_main_image: !!itemConfig.show_on_main_image,
+                            draw_background: itemConfig.draw_background || '',
+                            draw_background_image: itemConfig.draw_background_image || ''
                         }
-                    };
-                result.push(answerInputElement);
+                    });
+                });
             }
         });
         
@@ -574,7 +595,7 @@
 
         // Child elements are not separate entries. Write their layout onto the parent
         // before anything can create a page.elements record for them.
-        if (element.type === 'answer_input' || element.type === 'answer_display' || element.type === 'audio_control') {
+        if (element.type === 'answer_input' || element.type === 'answer_display' || element.type === 'audio_control' || element.type === 'music_timer_control') {
             const parentId = element.parent_id;
             if (!parentId) return page;
             if (!page.views) page.views = {};
@@ -587,18 +608,29 @@
             if (!childView.local_element_configs[parentId]) {
                 childView.local_element_configs[parentId] = { config: {} };
             }
-            const parentLocal = childView.local_element_configs[parentId];
             const configKey = element.type === 'answer_input'
                 ? 'answer_input_config'
                 : (element.type === 'answer_display' ? 'answer_display_config' : 'control_config');
-            const existingChild = parentLocal[configKey] || {};
-            parentLocal[configKey] = {
+            let existingChild = {};
+            let targetConfig = null;
+            if ((element.type === 'answer_input' || element.type === 'answer_display') && window.QuestionUtils) {
+                targetConfig = window.QuestionUtils.childLayoutConfig(childView, element, configKey, true);
+                existingChild = targetConfig || {};
+            } else {
+                const parentLocal = childView.local_element_configs[parentId];
+                existingChild = parentLocal[configKey] || {};
+                targetConfig = existingChild;
+            }
+            const nextChild = {
                 x: layoutOrFallback(element.x, layoutOrFallback(existingChild.x, 0)),
                 y: layoutOrFallback(element.y, layoutOrFallback(existingChild.y, 0)),
                 width: layoutOrFallback(element.width, existingChild.width),
                 height: layoutOrFallback(element.height, existingChild.height),
                 rotation: layoutOrFallback(element.rotation, layoutOrFallback(existingChild.rotation, 0))
             };
+            if (targetConfig) {
+                Object.keys(nextChild).forEach(function (key) { targetConfig[key] = nextChild[key]; });
+            }
             return page;
         }
 
@@ -612,8 +644,20 @@
         const properties = {};
         const configKeys = ['x', 'y', 'width', 'height', 'rotation', 'view', 'id', 'type', 'is_question', 'visible', 'element_name', 'properties', 'media_config', 'loop'];
         const appearanceKeys = ['appearance_mode', 'appearance_type', 'appearance_order', 'appearance_delay', 'appearance_visible', 'appearance_name', 'timer_trigger', 'timer_delay'];
-        const questionKeys = ['question_config', 'question_title', 'question_type', 'question_correct_answer', 'answer_type', 'options'];
+        const questionKeys = ['question_config', 'questions', 'question_title', 'question_type', 'question_correct_answer', 'answer_type', 'options'];
         
+        // Nested properties are the saved bag. Copy them first so a newly created
+        // counter keeps its settings, then let the live top-level fields win.
+        // Question saves rewrite the element from the selected view object, and
+        // that object can still carry an older nested media file.
+        if (element.properties && typeof element.properties === 'object') {
+            Object.keys(element.properties).forEach(key => {
+                if (element.properties[key] !== undefined) {
+                    properties[key] = element.properties[key];
+                }
+            });
+        }
+
         // Copy all properties except positioning and special keys
         Object.keys(element).forEach(key => {
             if (!configKeys.includes(key) && !appearanceKeys.includes(key) && !questionKeys.includes(key)) {
@@ -786,6 +830,7 @@
             // Save timer_start_method for stopwatch questions
             if (questionType === 'stopwatch') {
                 elementData.question_config.timer_start_method = element.timer_start_method || (element.question_config && element.question_config.timer_start_method) || 'user';
+                elementData.question_config.timer_play_control_id = element.timer_play_control_id || (element.question_config && element.question_config.timer_play_control_id) || '';
             }
 
             if (questionType === 'text') {
@@ -827,6 +872,36 @@
                 if (sourceId) {
                     elementData.question_config.options_from_question_id = sourceId;
                 }
+            }
+
+            const incomingQuestions = (Array.isArray(element.questions) && element.questions.length)
+                ? element.questions
+                : (existingElement && Array.isArray(existingElement.questions) && existingElement.questions.length
+                    ? existingElement.questions
+                    : null);
+            if (incomingQuestions && incomingQuestions.length) {
+                elementData.questions = incomingQuestions.map(function (item, index) {
+                    const next = Object.assign({}, item || {});
+                    if (!next.id) next.id = index === 0 ? elementId : (elementId + '-q-' + index);
+                    return next;
+                });
+                const first = elementData.questions[0] || {};
+                elementData.question_config = Object.assign({}, elementData.question_config, {
+                    question_type: first.question_type || elementData.question_config.question_type || 'text',
+                    question_title: first.question_title !== undefined ? first.question_title : (elementData.question_config.question_title || ''),
+                    question_correct_answer: first.question_correct_answer !== undefined ? first.question_correct_answer : (elementData.question_config.question_correct_answer || '')
+                });
+                if (first.options) elementData.question_config.options = first.options;
+                if (first.timer_start_method) elementData.question_config.timer_start_method = first.timer_start_method;
+                if (first.timer_play_control_id) elementData.question_config.timer_play_control_id = first.timer_play_control_id;
+                else delete elementData.question_config.timer_play_control_id;
+                if (first.anonymous_answers !== undefined) elementData.question_config.anonymous_answers = !!first.anonymous_answers;
+                if (first.options_from_question_id) elementData.question_config.options_from_question_id = first.options_from_question_id;
+                if (first.show_on_main_image !== undefined) elementData.question_config.show_on_main_image = !!first.show_on_main_image;
+                if (first.draw_background !== undefined) elementData.question_config.draw_background = first.draw_background;
+                if (first.draw_background_image !== undefined) elementData.question_config.draw_background_image = first.draw_background_image;
+            } else {
+                elementData.questions = [Object.assign({ id: elementId }, elementData.question_config)];
             }
         }
         

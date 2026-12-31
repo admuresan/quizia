@@ -367,7 +367,7 @@ Editor.InteractionHandlers = (function() {
                 element.style.height = `${elementData.height}px`;
                 
                 // For answer_display and other elements that use min/max width/height, update those too
-                if (elementData.type === 'answer_display' || elementData.type === 'answer_input' || elementData.type === 'audio_control') {
+                if (elementData.type === 'answer_display' || elementData.type === 'answer_input' || elementData.type === 'audio_control' || elementData.type === 'music_timer_control') {
                     element.style.minWidth = `${elementData.width}px`;
                     element.style.maxWidth = `${elementData.width}px`;
                     element.style.minHeight = `${elementData.height}px`;

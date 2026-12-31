@@ -220,14 +220,20 @@ function configForViewElement(page, viewName, element) {
     }
     const localConfig = view.local_element_configs[ownerId];
     if (element.type === 'answer_input') {
+        if (window.QuestionUtils && QuestionUtils.childLayoutConfig) {
+            return QuestionUtils.childLayoutConfig(view, element, 'answer_input_config', true);
+        }
         if (!localConfig.answer_input_config) localConfig.answer_input_config = {};
         return localConfig.answer_input_config;
     }
     if (element.type === 'answer_display') {
+        if (window.QuestionUtils && QuestionUtils.childLayoutConfig) {
+            return QuestionUtils.childLayoutConfig(view, element, 'answer_display_config', true);
+        }
         if (!localConfig.answer_display_config) localConfig.answer_display_config = {};
         return localConfig.answer_display_config;
     }
-    if (element.type === 'audio_control') {
+    if (element.type === 'audio_control' || element.type === 'music_timer_control') {
         if (!localConfig.control_config) localConfig.control_config = {};
         return localConfig.control_config;
     }
@@ -355,13 +361,43 @@ function updateElementPropertiesInQuiz(element) {
             elementData.properties[key] = element[key];
         }
     });
+    if (element.properties && typeof element.properties === 'object') {
+        ['media_type', 'media_url', 'file_name', 'src', 'filename', 'url'].forEach(key => {
+            if (element[key] !== undefined) {
+                element.properties[key] = element[key];
+            } else if (element.properties[key] !== undefined) {
+                elementData.properties[key] = element.properties[key];
+            }
+        });
+    }
     if (element.hasOwnProperty('content')) {
         elementData.content = element.content;
     }
     
-    // For counter elements, copy all properties from element.properties to elementData.properties
-    if (element.type === 'counter' && element.properties) {
-        Object.assign(elementData.properties, element.properties);
+    // For counter elements, copy nested settings and any flattened copies.
+    if (element.type === 'music_timer') {
+        const timerKeys = ['shape', 'fill_color', 'border_color', 'border_width', 'media_type', 'media_url', 'file_name', 'src', 'filename', 'url', 'play_controls'];
+        timerKeys.forEach(key => {
+            if (element.properties && element.properties[key] !== undefined) {
+                elementData.properties[key] = element.properties[key];
+            } else if (element[key] !== undefined) {
+                elementData.properties[key] = element[key];
+            }
+        });
+        if (element.play_controls) {
+            elementData.properties.play_controls = element.play_controls;
+        }
+    }
+
+    if (element.type === 'counter') {
+        const counterKeys = ['shape', 'text_color', 'text_size', 'background_color', 'border_color', 'value', 'count_up', 'increment', 'prefix', 'suffix'];
+        counterKeys.forEach(key => {
+            if (element.properties && element.properties[key] !== undefined) {
+                elementData.properties[key] = element.properties[key];
+            } else if (element[key] !== undefined) {
+                elementData.properties[key] = element[key];
+            }
+        });
     }
     
     // Update question_config if element has it
@@ -371,6 +407,12 @@ function updateElementPropertiesInQuiz(element) {
         }
         // Merge question_config properties (don't replace entire object to preserve other properties)
         Object.assign(elementData.question_config, element.question_config);
+    }
+    if (element.hasOwnProperty('questions')) {
+        elementData.questions = element.questions;
+    }
+    if (element.hasOwnProperty('is_question')) {
+        elementData.is_question = !!element.is_question;
     }
 }
 
@@ -413,13 +455,17 @@ function updateElementConfigInQuiz(element) {
             if (!view.local_element_configs[parentId]) {
                 view.local_element_configs[parentId] = { config: {} };
             }
-            if (!view.local_element_configs[parentId].answer_input_config) {
-                view.local_element_configs[parentId].answer_input_config = {};
-            }
+            const answerInputConfig = (window.QuestionUtils && QuestionUtils.childLayoutConfig)
+                ? QuestionUtils.childLayoutConfig(view, element, 'answer_input_config', true)
+                : (view.local_element_configs[parentId].answer_input_config || (view.local_element_configs[parentId].answer_input_config = {}));
             
             // Get default dimensions based on question type
             const parentElement = page.elements && page.elements[parentId];
-            const questionType = (parentElement && parentElement.question_config && parentElement.question_config.question_type) || 
+            const questionRecord = (window.QuestionUtils && QuestionUtils.findQuestionOnPage)
+                ? QuestionUtils.findQuestionOnPage(page, element.question_id || parentId)
+                : null;
+            const questionType = (questionRecord && questionRecord.question && questionRecord.question.question_type) ||
+                               (parentElement && parentElement.question_config && parentElement.question_config.question_type) || 
                                (parentElement && parentElement.answer_type) || 
                                (element.question_type || element.answer_type) || 'text';
             function getDefaultAnswerInputDimensions(answerType) {
@@ -436,27 +482,27 @@ function updateElementConfigInQuiz(element) {
             
             // Save coordinates as absolute pixel values from top-left corner of canvas (0,0 = top-left)
             // Use explicit values from element, only use defaults if value is undefined/null
-            view.local_element_configs[parentId].answer_input_config.x = (element.x !== undefined && element.x !== null) ? element.x : 5;
-            view.local_element_configs[parentId].answer_input_config.y = (element.y !== undefined && element.y !== null) ? element.y : 0;
-            view.local_element_configs[parentId].answer_input_config.width = (element.width !== undefined && element.width !== null) ? element.width : defaultDims.width;
-            view.local_element_configs[parentId].answer_input_config.height = (element.height !== undefined && element.height !== null) ? element.height : defaultDims.height;
-            view.local_element_configs[parentId].answer_input_config.rotation = (element.rotation !== undefined && element.rotation !== null) ? element.rotation : 0;
+            answerInputConfig.x = (element.x !== undefined && element.x !== null) ? element.x : 5;
+            answerInputConfig.y = (element.y !== undefined && element.y !== null) ? element.y : 0;
+            answerInputConfig.width = (element.width !== undefined && element.width !== null) ? element.width : defaultDims.width;
+            answerInputConfig.height = (element.height !== undefined && element.height !== null) ? element.height : defaultDims.height;
+            answerInputConfig.rotation = (element.rotation !== undefined && element.rotation !== null) ? element.rotation : 0;
         } else if (element.type === 'answer_display' && element.view === 'control') {
             const view = page.views.control;
             if (!view.local_element_configs[parentId]) {
                 view.local_element_configs[parentId] = { config: {} };
             }
-            if (!view.local_element_configs[parentId].answer_display_config) {
-                view.local_element_configs[parentId].answer_display_config = {};
-            }
+            const answerDisplayConfig = (window.QuestionUtils && QuestionUtils.childLayoutConfig)
+                ? QuestionUtils.childLayoutConfig(view, element, 'answer_display_config', true)
+                : (view.local_element_configs[parentId].answer_display_config || (view.local_element_configs[parentId].answer_display_config = {}));
             // Save coordinates as absolute pixel values from top-left corner of canvas (0,0 = top-left)
             // Use explicit values from element, only use defaults if value is undefined/null
-            view.local_element_configs[parentId].answer_display_config.x = (element.x !== undefined && element.x !== null) ? element.x : 0;
-            view.local_element_configs[parentId].answer_display_config.y = (element.y !== undefined && element.y !== null) ? element.y : 0;
-            view.local_element_configs[parentId].answer_display_config.width = (element.width !== undefined && element.width !== null && element.width > 0) ? element.width : 600;
-            view.local_element_configs[parentId].answer_display_config.height = (element.height !== undefined && element.height !== null && element.height > 0) ? element.height : 300;
-            view.local_element_configs[parentId].answer_display_config.rotation = (element.rotation !== undefined && element.rotation !== null) ? element.rotation : 0;
-        } else if (element.type === 'audio_control' && element.view === 'control') {
+            answerDisplayConfig.x = (element.x !== undefined && element.x !== null) ? element.x : 0;
+            answerDisplayConfig.y = (element.y !== undefined && element.y !== null) ? element.y : 0;
+            answerDisplayConfig.width = (element.width !== undefined && element.width !== null && element.width > 0) ? element.width : 600;
+            answerDisplayConfig.height = (element.height !== undefined && element.height !== null && element.height > 0) ? element.height : 300;
+            answerDisplayConfig.rotation = (element.rotation !== undefined && element.rotation !== null) ? element.rotation : 0;
+        } else if ((element.type === 'audio_control' || element.type === 'music_timer_control') && element.view === 'control') {
             const view = page.views.control;
             if (!view.local_element_configs[parentId]) {
                 view.local_element_configs[parentId] = { config: {} };
@@ -1570,6 +1616,7 @@ document.addEventListener('DOMContentLoaded', () => {
             getCurrentQuiz: () => currentQuiz,
             getCurrentPageIndex: () => currentPageIndex,
             onCopied: (newIndex) => {
+                releaseSelectionBeforePageChange();
                 currentPageIndex = newIndex;
                 selectedElement = null;
                 savePageIndexToCookie();
@@ -1759,7 +1806,9 @@ document.addEventListener('DOMContentLoaded', () => {
             return;
         }
         
-        if (!isInputFocused && selectedElement && (e.key === 'Delete' || e.key === 'Backspace')) {
+        // Backspace must not delete canvas elements. Losing focus while typing
+        // in a box would otherwise erase the selected element by accident.
+        if (!isInputFocused && selectedElement && e.key === 'Delete') {
             e.preventDefault();
             deleteSelectedElement();
         }
@@ -2003,12 +2052,12 @@ function updateElementItemsState() {
 }
 
 // Canvas rendering now in Editor.CanvasRenderer module
-function renderCanvas() {
+function renderCanvas(options) {
     const renderer = Editor.CanvasRenderer;
     if (renderer && renderer._renderedPageIndex !== undefined && renderer._renderedPageIndex !== null) {
         flushLiveEditorState(renderer._renderedPageIndex, renderer._renderedView);
     }
-    Editor.CanvasRenderer.renderCanvas();
+    Editor.CanvasRenderer.renderCanvas(options);
     if (Editor.CanvasRenderer) {
         Editor.CanvasRenderer._renderedPageIndex = currentPageIndex;
         Editor.CanvasRenderer._renderedView = currentView;
@@ -2222,7 +2271,7 @@ function updateElementDisplay(element) {
     }
     
     // For answer_display and other elements that use min/max width/height, update those too
-    if (targetElement.type === 'answer_display' || targetElement.type === 'answer_input' || targetElement.type === 'audio_control') {
+    if (targetElement.type === 'answer_display' || targetElement.type === 'answer_input' || targetElement.type === 'audio_control' || targetElement.type === 'music_timer_control') {
         el.style.minWidth = `${targetElement.width}px`;
         el.style.maxWidth = `${targetElement.width}px`;
         el.style.minHeight = `${targetElement.height}px`;
@@ -2301,6 +2350,11 @@ function updateElementDisplay(element) {
             if (targetElement.border_color && targetElement.border_width !== undefined) {
                 el.style.border = `${targetElement.border_width}px solid ${targetElement.border_color}`;
             }
+        }
+
+        // Lines draw their colour as the element background.
+        if (targetElement.type === 'line') {
+            el.style.backgroundColor = targetElement.fill_color || targetElement.border_color || '#999';
         }
         
         // Update richtext content in place so typing does not rebuild the canvas or the editor

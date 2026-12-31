@@ -76,7 +76,7 @@
         if (elementData) {
             const type = elementData.media_type || elementData.type;
             if (type === 'video') return true;
-            if (type === 'audio') return false;
+            if (type === 'audio' || type === 'music_timer') return false;
         }
         const media = findHtmlMedia(elementId);
         return !!(media && media.tagName === 'VIDEO');
@@ -122,21 +122,72 @@
         });
     }
 
+    const progressListeners = {};
+
+    function reportProgress(elementId, percent) {
+        const listeners = progressListeners[elementId] || [];
+        listeners.forEach(function (listener) {
+            try { listener(percent); } catch (e) {}
+        });
+    }
+
+    function onProgress(elementId, listener) {
+        if (typeof listener !== 'function') return;
+        if (!progressListeners[elementId]) progressListeners[elementId] = [];
+        progressListeners[elementId].push(listener);
+    }
+
+    function readBodyWithProgress(elementId, res) {
+        const total = parseInt(res.headers.get('Content-Length') || '0', 10) || 0;
+        if (!res.body || !res.body.getReader) {
+            return res.arrayBuffer().then(function (data) {
+                reportProgress(elementId, 100);
+                return data;
+            });
+        }
+        const reader = res.body.getReader();
+        const chunks = [];
+        let received = 0;
+        function pump() {
+            return reader.read().then(function (result) {
+                if (result.done) {
+                    const bytes = new Uint8Array(received);
+                    let offset = 0;
+                    chunks.forEach(function (chunk) {
+                        bytes.set(chunk, offset);
+                        offset += chunk.length;
+                    });
+                    reportProgress(elementId, 100);
+                    return bytes.buffer;
+                }
+                chunks.push(result.value);
+                received += result.value.length;
+                if (total > 0) {
+                    reportProgress(elementId, Math.min(99, Math.round((received / total) * 100)));
+                }
+                return pump();
+            });
+        }
+        return pump();
+    }
+
     function preloadAudio(elementId, url) {
         const src = normalizeUrl(url);
         if (!src) {
             return Promise.reject(new Error('Missing audio URL'));
         }
         if (buffers[elementId] && buffers[elementId].url === src) {
+            reportProgress(elementId, 100);
             return Promise.resolve(buffers[elementId].buffer);
         }
         if (pendingLoads[elementId]) {
             return pendingLoads[elementId];
         }
+        reportProgress(elementId, 0);
         pendingLoads[elementId] = fetch(src, { cache: 'force-cache' })
             .then(function (res) {
                 if (!res.ok) throw new Error('Failed to fetch audio: ' + res.status);
-                return res.arrayBuffer();
+                return readBodyWithProgress(elementId, res);
             })
             .then(function (data) {
                 const ctx = getContext();
@@ -146,10 +197,12 @@
             .then(function (buffer) {
                 buffers[elementId] = { url: src, buffer: buffer };
                 delete pendingLoads[elementId];
+                delete progressListeners[elementId];
                 return buffer;
             })
             .catch(function (err) {
                 delete pendingLoads[elementId];
+                delete progressListeners[elementId];
                 throw err;
             });
         return pendingLoads[elementId];
@@ -190,7 +243,11 @@
         source.buffer = buffer;
         source.loop = !!options.loop;
         source.connect(gain);
-        source.start(0, offset);
+        if (options.duration != null && options.duration > 0 && !options.loop) {
+            source.start(0, offset, options.duration);
+        } else {
+            source.start(0, offset);
+        }
         const startedAt = ctx.currentTime;
         sessions[elementId] = {
             source: source,
@@ -241,6 +298,17 @@
             if (offset > 0) {
                 try { media.currentTime = offset; } catch (e) {}
             }
+            if (options.duration != null && options.duration > 0) {
+                const stopAt = offset + options.duration;
+                const onTime = function () {
+                    if (media.currentTime >= stopAt) {
+                        media.removeEventListener('timeupdate', onTime);
+                        media.pause();
+                        onEnded();
+                    }
+                };
+                media.addEventListener('timeupdate', onTime);
+            }
             return media.play();
         });
     }
@@ -267,7 +335,7 @@
                     });
                 }
                 const video = findHtmlMedia(elementId);
-                return playHtml(elementId, video, { volume: volume, loop: loop, offset: options.offset || 0, onEnded: onEnded });
+                return playHtml(elementId, video, { volume: volume, loop: loop, offset: options.offset || 0, duration: options.duration, onEnded: onEnded });
             }
             const url = mediaUrlFromElement(elementData) || (findHtmlMedia(elementId) && findHtmlMedia(elementId).currentSrc);
             return preloadAudio(elementId, url).then(function (buffer) {
@@ -278,6 +346,7 @@
                     volume: volume,
                     loop: loop,
                     offset: options.offset || 0,
+                    duration: options.duration,
                     onEnded: onEnded
                 });
             }).catch(function (err) {
@@ -286,7 +355,7 @@
                 }
                 console.warn('[MediaPlayer] Decode failed, falling back to HTML audio:', err);
                 const audio = findHtmlMedia(elementId);
-                return playHtml(elementId, audio, { volume: volume, loop: loop, offset: options.offset || 0, onEnded: onEnded });
+                return playHtml(elementId, audio, { volume: volume, loop: loop, offset: options.offset || 0, duration: options.duration, onEnded: onEnded });
             });
         };
 
@@ -356,13 +425,114 @@
         }
     }
 
+    function isTrackedMedia(elementData) {
+        if (!elementData) return false;
+        const type = elementData.type || elementData.media_type;
+        return type === 'audio' || type === 'video' || type === 'music_timer' ||
+            elementData.media_type === 'audio' || elementData.media_type === 'video';
+    }
+
+    function videoPercent(media) {
+        if (!media || !media.duration || !isFinite(media.duration) || media.duration <= 0) return 0;
+        let end = 0;
+        for (let i = 0; i < media.buffered.length; i++) {
+            end = Math.max(end, media.buffered.end(i));
+        }
+        return Math.min(99, Math.round((end / media.duration) * 100));
+    }
+
+    function waitForFileVideo(media, elementId) {
+        return new Promise(function (resolve, reject) {
+            if (!media) {
+                reject(new Error('Video element missing'));
+                return;
+            }
+            if (media.readyState >= 4) {
+                reportProgress(elementId, 100);
+                resolve(media);
+                return;
+            }
+            let settled = false;
+            const finish = function (ok, err) {
+                if (settled) return;
+                settled = true;
+                media.removeEventListener('canplaythrough', onReady);
+                media.removeEventListener('error', onError);
+                media.removeEventListener('progress', onProgressEvent);
+                clearTimeout(timer);
+                if (ok) {
+                    reportProgress(elementId, 100);
+                    resolve(media);
+                } else reject(err || new Error('Video failed to load'));
+            };
+            const onReady = function () { finish(true); };
+            const onError = function () { finish(false, new Error('Video load error')); };
+            const onProgressEvent = function () { reportProgress(elementId, videoPercent(media)); };
+            media.addEventListener('canplaythrough', onReady);
+            media.addEventListener('error', onError);
+            media.addEventListener('progress', onProgressEvent);
+            reportProgress(elementId, videoPercent(media));
+            media.preload = 'auto';
+            if (media.readyState === 0) {
+                try { media.load(); } catch (e) {}
+            }
+            const timer = setTimeout(function () {
+                if (media.readyState >= 3) finish(true);
+                else finish(false, new Error('Video buffer timeout'));
+            }, 20000);
+        });
+    }
+
+    function waitForEmbed(elementId) {
+        return new Promise(function (resolve, reject) {
+            const player = window.VideoLinks && window.VideoLinks.getPlayer
+                ? window.VideoLinks.getPlayer(elementId)
+                : null;
+            const iframe = player && player.media;
+            if (!iframe) {
+                reject(new Error('Video embed missing'));
+                return;
+            }
+            if (iframe.dataset.embedReady === '1') {
+                resolve(iframe);
+                return;
+            }
+            const onLoad = function () {
+                iframe.dataset.embedReady = '1';
+                resolve(iframe);
+            };
+            iframe.addEventListener('load', onLoad, { once: true });
+            setTimeout(function () {
+                iframe.removeEventListener('load', onLoad);
+                reject(new Error('Video embed timeout'));
+            }, 20000);
+        });
+    }
+
+    function whenPlayable(elementId, elementData, progressListener) {
+        if (!isTrackedMedia(elementData)) return Promise.resolve();
+        onProgress(elementId, progressListener);
+        const type = elementData.type || elementData.media_type;
+        if (type === 'video' || elementData.media_type === 'video') {
+            const player = window.VideoLinks && window.VideoLinks.getPlayer
+                ? window.VideoLinks.getPlayer(elementId)
+                : null;
+            if (player && player.kind !== 'file') return waitForEmbed(elementId);
+            const media = (player && player.media) || document.getElementById('video-' + elementId) || findHtmlMedia(elementId);
+            return waitForFileVideo(media, elementId);
+        }
+        const url = mediaUrlFromElement(elementData);
+        if (!url) return Promise.reject(new Error('Missing audio URL'));
+        return preloadAudio(elementId, url);
+    }
+
     function preloadPage(page) {
         if (!page || !page.elements) return Promise.resolve();
         const jobs = [];
         Object.keys(page.elements).forEach(function (elementId) {
             const elementData = page.elements[elementId];
             const type = elementData.media_type || elementData.type;
-            if (type === 'audio') {
+            if (type === 'audio' || type === 'music_timer') {
                 const url = mediaUrlFromElement(elementData);
                 if (url) {
                     jobs.push(preloadAudio(elementId, url).catch(function (err) {
@@ -402,14 +572,46 @@
         return Promise.resolve();
     }
 
+    function stop(elementId) {
+        nextPlayToken(elementId);
+        stopSession(elementId, false);
+        const media = findHtmlMedia(elementId);
+        if (media) {
+            try { media.pause(); } catch (e) {}
+        }
+    }
+
+    function getCurrentTime(elementId) {
+        const session = sessions[elementId];
+        if (session && session.source && audioContext) {
+            return session.offset + Math.max(0, audioContext.currentTime - session.startedAt);
+        }
+        if (session && session.html) return session.html.currentTime || 0;
+        const media = findHtmlMedia(elementId);
+        return media ? (media.currentTime || 0) : 0;
+    }
+
+    function setVolume(elementId, volume) {
+        const session = sessions[elementId];
+        const next = Math.max(0, Math.min(1, volume));
+        if (session && session.gain) session.gain.gain.value = next;
+        if (session && session.html) session.html.volume = next;
+    }
+
     window.MediaPlayer = {
         play: play,
         pause: pause,
         resume: resume,
+        stop: stop,
         stopAll: stopAll,
         preloadPage: preloadPage,
         preloadAudio: preloadAudio,
+        whenPlayable: whenPlayable,
+        onProgress: onProgress,
+        isTrackedMedia: isTrackedMedia,
         isPlaying: isPlaying,
+        getCurrentTime: getCurrentTime,
+        setVolume: setVolume,
         unlock: unlock,
         mediaUrlFromElement: mediaUrlFromElement
     };

@@ -36,6 +36,19 @@
         return hex;
     }
     
+    function questionChildLayout(page, element, create) {
+        if (!page || !element || !element.parent_id) return null;
+        const viewName = element.view || (element.type === 'answer_input' ? 'participant' : 'control');
+        const view = page.views && page.views[viewName];
+        const configKey = element.type === 'answer_input' ? 'answer_input_config' : 'answer_display_config';
+        if (window.QuestionUtils && QuestionUtils.childLayoutConfig) {
+            return QuestionUtils.childLayoutConfig(view, element, configKey, !!create);
+        }
+        if (!view || !view.local_element_configs) return null;
+        const local = view.local_element_configs[element.parent_id];
+        return local ? local[configKey] : null;
+    }
+
     // Helper function to normalize media URLs - always works, even if Utils isn't loaded
     function normalizeMediaUrlSafe(url) {
         if (!url || typeof url !== 'string') {
@@ -100,27 +113,11 @@
         let currentX = selectedElement.x || 0;
         let currentY = selectedElement.y || 0;
         
-        if (selectedElement.type === 'answer_input' && selectedElement.view === 'participant' && selectedElement.parent_id) {
-            // Read from answer_input_config in parent element's local_element_configs
-            const parentId = selectedElement.parent_id;
-            const participantView = page.views && page.views.participant;
-            if (participantView && participantView.local_element_configs && participantView.local_element_configs[parentId]) {
-                const answerInputConfig = participantView.local_element_configs[parentId].answer_input_config;
-                if (answerInputConfig) {
-                    currentX = answerInputConfig.x !== undefined ? answerInputConfig.x : currentX;
-                    currentY = answerInputConfig.y !== undefined ? answerInputConfig.y : currentY;
-                }
-            }
-        } else if (selectedElement.type === 'answer_display' && selectedElement.view === 'control' && selectedElement.parent_id) {
-            // Read from answer_display_config in parent element's local_element_configs
-            const parentId = selectedElement.parent_id;
-            const controlView = page.views && page.views.control;
-            if (controlView && controlView.local_element_configs && controlView.local_element_configs[parentId]) {
-                const answerDisplayConfig = controlView.local_element_configs[parentId].answer_display_config;
-                if (answerDisplayConfig) {
-                    currentX = answerDisplayConfig.x !== undefined ? answerDisplayConfig.x : currentX;
-                    currentY = answerDisplayConfig.y !== undefined ? answerDisplayConfig.y : currentY;
-                }
+        if ((selectedElement.type === 'answer_input' || selectedElement.type === 'answer_display') && selectedElement.parent_id) {
+            const childLayout = questionChildLayout(page, selectedElement, false);
+            if (childLayout) {
+                currentX = childLayout.x !== undefined ? childLayout.x : currentX;
+                currentY = childLayout.y !== undefined ? childLayout.y : currentY;
             }
         }
         
@@ -140,24 +137,9 @@
                 const newX = parseFloat(xInput.value) || 0;
                 selectedElement.x = newX;
                 // Also update the config immediately
-                if (selectedElement.type === 'answer_input' && selectedElement.view === 'participant' && selectedElement.parent_id) {
-                    const parentId = selectedElement.parent_id;
-                    const participantView = page.views && page.views.participant;
-                    if (participantView && participantView.local_element_configs && participantView.local_element_configs[parentId]) {
-                        if (!participantView.local_element_configs[parentId].answer_input_config) {
-                            participantView.local_element_configs[parentId].answer_input_config = {};
-                        }
-                        participantView.local_element_configs[parentId].answer_input_config.x = newX;
-                    }
-                } else if (selectedElement.type === 'answer_display' && selectedElement.view === 'control' && selectedElement.parent_id) {
-                    const parentId = selectedElement.parent_id;
-                    const controlView = page.views && page.views.control;
-                    if (controlView && controlView.local_element_configs && controlView.local_element_configs[parentId]) {
-                        if (!controlView.local_element_configs[parentId].answer_display_config) {
-                            controlView.local_element_configs[parentId].answer_display_config = {};
-                        }
-                        controlView.local_element_configs[parentId].answer_display_config.x = newX;
-                    }
+                if ((selectedElement.type === 'answer_input' || selectedElement.type === 'answer_display') && selectedElement.parent_id) {
+                    const childLayout = questionChildLayout(page, selectedElement, true);
+                    if (childLayout) childLayout.x = newX;
                 }
                 if (self.updateElementConfigInQuiz) {
                     self.updateElementConfigInQuiz(selectedElement);
@@ -184,24 +166,9 @@
                 const newY = parseFloat(yInput.value) || 0;
                 selectedElement.y = newY;
                 // Also update the config immediately
-                if (selectedElement.type === 'answer_input' && selectedElement.view === 'participant' && selectedElement.parent_id) {
-                    const parentId = selectedElement.parent_id;
-                    const participantView = page.views && page.views.participant;
-                    if (participantView && participantView.local_element_configs && participantView.local_element_configs[parentId]) {
-                        if (!participantView.local_element_configs[parentId].answer_input_config) {
-                            participantView.local_element_configs[parentId].answer_input_config = {};
-                        }
-                        participantView.local_element_configs[parentId].answer_input_config.y = newY;
-                    }
-                } else if (selectedElement.type === 'answer_display' && selectedElement.view === 'control' && selectedElement.parent_id) {
-                    const parentId = selectedElement.parent_id;
-                    const controlView = page.views && page.views.control;
-                    if (controlView && controlView.local_element_configs && controlView.local_element_configs[parentId]) {
-                        if (!controlView.local_element_configs[parentId].answer_display_config) {
-                            controlView.local_element_configs[parentId].answer_display_config = {};
-                        }
-                        controlView.local_element_configs[parentId].answer_display_config.y = newY;
-                    }
+                if ((selectedElement.type === 'answer_input' || selectedElement.type === 'answer_display') && selectedElement.parent_id) {
+                    const childLayout = questionChildLayout(page, selectedElement, true);
+                    if (childLayout) childLayout.y = newY;
                 }
                 if (self.updateElementConfigInQuiz) {
                     self.updateElementConfigInQuiz(selectedElement);
@@ -232,27 +199,11 @@
         let currentWidth = selectedElement.width || 100;
         let currentHeight = selectedElement.height || 100;
         
-        if (selectedElement.type === 'answer_input' && selectedElement.view === 'participant' && selectedElement.parent_id) {
-            // Read from answer_input_config in parent element's local_element_configs
-            const parentId = selectedElement.parent_id;
-            const participantView = page.views && page.views.participant;
-            if (participantView && participantView.local_element_configs && participantView.local_element_configs[parentId]) {
-                const answerInputConfig = participantView.local_element_configs[parentId].answer_input_config;
-                if (answerInputConfig) {
-                    currentWidth = answerInputConfig.width !== undefined ? answerInputConfig.width : currentWidth;
-                    currentHeight = answerInputConfig.height !== undefined ? answerInputConfig.height : currentHeight;
-                }
-            }
-        } else if (selectedElement.type === 'answer_display' && selectedElement.view === 'control' && selectedElement.parent_id) {
-            // Read from answer_display_config in parent element's local_element_configs
-            const parentId = selectedElement.parent_id;
-            const controlView = page.views && page.views.control;
-            if (controlView && controlView.local_element_configs && controlView.local_element_configs[parentId]) {
-                const answerDisplayConfig = controlView.local_element_configs[parentId].answer_display_config;
-                if (answerDisplayConfig) {
-                    currentWidth = answerDisplayConfig.width !== undefined ? answerDisplayConfig.width : currentWidth;
-                    currentHeight = answerDisplayConfig.height !== undefined ? answerDisplayConfig.height : currentHeight;
-                }
+        if ((selectedElement.type === 'answer_input' || selectedElement.type === 'answer_display') && selectedElement.parent_id) {
+            const childLayout = questionChildLayout(page, selectedElement, false);
+            if (childLayout) {
+                currentWidth = childLayout.width !== undefined ? childLayout.width : currentWidth;
+                currentHeight = childLayout.height !== undefined ? childLayout.height : currentHeight;
             }
         }
         
@@ -270,24 +221,9 @@
                 const newWidth = parseFloat(widthInput.value) || 100;
                 selectedElement.width = newWidth;
                 // Also update the element object immediately so it reflects the change
-                if (selectedElement.type === 'answer_input' && selectedElement.view === 'participant' && selectedElement.parent_id) {
-                    const parentId = selectedElement.parent_id;
-                    const participantView = page.views && page.views.participant;
-                    if (participantView && participantView.local_element_configs && participantView.local_element_configs[parentId]) {
-                        if (!participantView.local_element_configs[parentId].answer_input_config) {
-                            participantView.local_element_configs[parentId].answer_input_config = {};
-                        }
-                        participantView.local_element_configs[parentId].answer_input_config.width = newWidth;
-                    }
-                } else if (selectedElement.type === 'answer_display' && selectedElement.view === 'control' && selectedElement.parent_id) {
-                    const parentId = selectedElement.parent_id;
-                    const controlView = page.views && page.views.control;
-                    if (controlView && controlView.local_element_configs && controlView.local_element_configs[parentId]) {
-                        if (!controlView.local_element_configs[parentId].answer_display_config) {
-                            controlView.local_element_configs[parentId].answer_display_config = {};
-                        }
-                        controlView.local_element_configs[parentId].answer_display_config.width = newWidth;
-                    }
+                if ((selectedElement.type === 'answer_input' || selectedElement.type === 'answer_display') && selectedElement.parent_id) {
+                    const childLayout = questionChildLayout(page, selectedElement, true);
+                    if (childLayout) childLayout.width = newWidth;
                 }
                 if (self.updateElementConfigInQuiz) {
                     self.updateElementConfigInQuiz(selectedElement);
@@ -312,24 +248,9 @@
                 const newHeight = parseFloat(heightInput.value) || 100;
                 selectedElement.height = newHeight;
                 // Also update the element object immediately so it reflects the change
-                if (selectedElement.type === 'answer_input' && selectedElement.view === 'participant' && selectedElement.parent_id) {
-                    const parentId = selectedElement.parent_id;
-                    const participantView = page.views && page.views.participant;
-                    if (participantView && participantView.local_element_configs && participantView.local_element_configs[parentId]) {
-                        if (!participantView.local_element_configs[parentId].answer_input_config) {
-                            participantView.local_element_configs[parentId].answer_input_config = {};
-                        }
-                        participantView.local_element_configs[parentId].answer_input_config.height = newHeight;
-                    }
-                } else if (selectedElement.type === 'answer_display' && selectedElement.view === 'control' && selectedElement.parent_id) {
-                    const parentId = selectedElement.parent_id;
-                    const controlView = page.views && page.views.control;
-                    if (controlView && controlView.local_element_configs && controlView.local_element_configs[parentId]) {
-                        if (!controlView.local_element_configs[parentId].answer_display_config) {
-                            controlView.local_element_configs[parentId].answer_display_config = {};
-                        }
-                        controlView.local_element_configs[parentId].answer_display_config.height = newHeight;
-                    }
+                if ((selectedElement.type === 'answer_input' || selectedElement.type === 'answer_display') && selectedElement.parent_id) {
+                    const childLayout = questionChildLayout(page, selectedElement, true);
+                    if (childLayout) childLayout.height = newHeight;
                 }
                 if (self.updateElementConfigInQuiz) {
                     self.updateElementConfigInQuiz(selectedElement);
@@ -1276,13 +1197,25 @@
                             currentPage.views.control.local_element_configs[selectedElement.id]) {
                             delete currentPage.views.control.local_element_configs[selectedElement.id].answer_display_config;
                         }
+                        ['participant', 'control'].forEach(function (viewName) {
+                            const local = currentPage.views[viewName] &&
+                                currentPage.views[viewName].local_element_configs &&
+                                currentPage.views[viewName].local_element_configs[selectedElement.id];
+                            if (local && local.question_child_configs) {
+                                delete local.question_child_configs;
+                            }
+                        });
                     }
                     // Remove question_config if it exists
                     if (selectedElement.question_config) {
                         delete selectedElement.question_config;
                     }
+                    delete selectedElement.questions;
                     delete selectedElement.answer_type;
                     delete selectedElement.options;
+                    if (self.activeTab === 'question') {
+                        self.activeTab = 'general';
+                    }
                 } else {
                     // Create child answer elements
                     if (!selectedElement.question_config) {
@@ -1290,6 +1223,9 @@
                     }
                     if (!selectedElement.question_config.question_type) {
                         selectedElement.question_config.question_type = 'text';
+                    }
+                    if (window.QuestionUtils) {
+                        QuestionUtils.ensureQuestions(selectedElement);
                     }
                     
                     if (!wasQuestion) {
@@ -1365,7 +1301,10 @@
                     currentQuiz.pages[currentPageIndex] = currentPage;
                 }
                 
-                self.render(); // Re-render to show/hide answer type dropdown
+                if (selectedElement.is_question) {
+                    self.activeTab = 'question';
+                }
+                self.render(); // Re-render to show/hide the Question tab
                 self.renderCanvas(); // Re-render to show/hide child elements
                 self.autosaveQuiz();
             };
@@ -1376,800 +1315,18 @@
             questionGroup.appendChild(questionLabel);
             container.appendChild(questionGroup);
             
-            // Question title - only shown if element is a question
             if (selectedElement.is_question) {
-                const titleGroup = document.createElement('div');
-                titleGroup.className = 'property-group';
-                const titleLabel = document.createElement('label');
-                titleLabel.textContent = 'Question Title';
-                const titleInput = document.createElement('input');
-                titleInput.type = 'text';
-                titleInput.dataset.elementId = selectedElement.id;
-                titleInput.dataset.questionTitle = 'true';
-                titleInput.value = selectedElement.question_title || (selectedElement.question_config && selectedElement.question_config.question_title) || '';
-                titleInput.style.width = '100%';
-                titleInput.style.padding = '0.5rem';
-                titleInput.style.border = '1px solid #ddd';
-                titleInput.style.borderRadius = '4px';
-                titleInput.dataset.interacting = 'false';
-                
-                // Function to save question title to quiz structure
-                const saveQuestionTitle = () => {
-                    selectedElement.question_title = titleInput.value;
-                    if (!selectedElement.question_config) {
-                        selectedElement.question_config = {};
-                    }
-                    selectedElement.question_config.question_title = titleInput.value;
-                    
-                    // Save to quiz structure using setPageElement
-                    const currentQuiz = self.getCurrentQuiz();
-                    const currentPageIndex = self.getCurrentPageIndex();
-                    let currentPage = currentQuiz.pages[currentPageIndex];
-                    if (!currentPage || !Editor.QuizStructure.elementBelongsToPage ||
-                        !Editor.QuizStructure.elementBelongsToPage(currentPage, selectedElement)) {
-                        return;
-                    }
-                    
-                    if (currentPage && Editor.QuizStructure && Editor.QuizStructure.setPageElement) {
-                        currentPage = Editor.QuizStructure.setPageElement(currentPage, selectedElement);
-                        if (currentQuiz && currentQuiz.pages && currentQuiz.pages[currentPageIndex] !== currentPage) {
-                            currentQuiz.pages[currentPageIndex] = currentPage;
-                        }
-                    }
-                };
-                
-                // Debounced functions for canvas update and autosave
-                const debouncedRenderCanvas = self.debounce(() => {
-                    self.renderCanvas(); // Re-render canvas to show updated title
-                }, 300);
-                const debouncedAutosave = self.debounce(() => {
-                    self.autosaveQuiz();
-                }, 500);
-                
-                // Track focus/blur to prevent re-rendering while typing
-                titleInput.addEventListener('focus', () => {
-                    titleInput.dataset.interacting = 'true';
-                });
-                titleInput.addEventListener('blur', () => {
-                    // Save scroll position before any re-renders
-                    const panel = document.getElementById('properties-panel');
-                    if (panel && typeof setCookie === 'function') {
-                        const scrollableContainer = panel.querySelector('.properties-content') || panel;
-                        if (scrollableContainer && scrollableContainer.scrollTop !== undefined) {
-                            const quizId = typeof getQuizIdGlobal === 'function' ? getQuizIdGlobal() : '';
-                            const currentPageIndex = self.getCurrentPageIndex ? self.getCurrentPageIndex() : 0;
-                            const cookieName = `properties_panel_scroll_${quizId}_${currentPageIndex}`;
-                            setCookie(cookieName, scrollableContainer.scrollTop.toString(), 365);
-                        }
-                    }
-                    
-                    titleInput.dataset.interacting = 'false';
-                    // Update on blur - save immediately
-                    saveQuestionTitle();
-                    self.renderCanvas();
-                    self.autosaveQuiz();
-                });
-                
-                // Save immediately so clicking away cannot drop the first edit
-                titleInput.addEventListener('input', () => {
-                    saveQuestionTitle();
-                    debouncedRenderCanvas();
-                    debouncedAutosave();
-                });
-                
-                titleGroup.appendChild(titleLabel);
-                titleGroup.appendChild(titleInput);
-                container.appendChild(titleGroup);
-            }
-            
-            // Answer type dropdown - only shown if element is a question
-            if (selectedElement.is_question) {
-                const answerTypeGroup = document.createElement('div');
-                answerTypeGroup.className = 'property-group';
-                const answerTypeLabel = document.createElement('label');
-                answerTypeLabel.textContent = 'Answer Type';
-                const answerTypeSelect = document.createElement('select');
-                answerTypeSelect.style.width = '100%';
-                answerTypeSelect.style.padding = '0.5rem';
-                answerTypeSelect.style.border = '1px solid #ddd';
-                answerTypeSelect.style.borderRadius = '4px';
-                
-                const answerTypes = [
-                    { value: 'text', label: 'Text Box' },
-                    { value: 'radio', label: 'Multiple Choice' },
-                    { value: 'checkbox', label: 'Checkbox' },
-                    { value: 'image_click', label: 'Image Click' },
-                    { value: 'draw', label: 'Draw' },
-                    { value: 'stopwatch', label: 'Stopwatch' }
-                ];
-                
-                answerTypes.forEach(option => {
-                    const optionEl = document.createElement('option');
-                    optionEl.value = option.value;
-                    optionEl.textContent = option.label;
-                    // Check question_config first, then fallback to question_type/answer_type
-                    let currentType = (selectedElement.question_config && selectedElement.question_config.question_type) || 
-                                     selectedElement.question_type || 
-                                     selectedElement.answer_type || 
-                                     'text';
-                    // Normalize multiple_choice to radio (they're the same thing)
-                    if (currentType === 'multiple_choice') {
-                        currentType = 'radio';
-                    }
-                    if (currentType === option.value) {
-                        optionEl.selected = true;
-                    }
-                    answerTypeSelect.appendChild(optionEl);
-                });
-                
-                answerTypeSelect.onchange = () => {
-                    const newType = answerTypeSelect.value;
-                    // Update question_config.question_type (new format)
-                    if (!selectedElement.question_config) {
-                        selectedElement.question_config = {};
-                    }
-                    selectedElement.question_config.question_type = newType;
-                    // Also update answer_type for backwards compatibility
-                    selectedElement.answer_type = newType;
-
-                    if (newType === 'draw' && !selectedElement.question_config.draw_background) {
-                        const isImageQuestion = selectedElement.type === 'image' || selectedElement.media_type === 'image';
-                        const imageSrc = isImageQuestion
-                            ? (selectedElement.media_url || selectedElement.src ||
-                                (selectedElement.file_name ? '/api/media/serve/' + selectedElement.file_name : '') ||
-                                (selectedElement.filename ? '/api/media/serve/' + selectedElement.filename : ''))
-                            : '';
-                        selectedElement.question_config.draw_background = imageSrc ? 'picture' : 'blank';
-                        selectedElement.question_config.draw_background_image = imageSrc || '';
-                    }
-                    
-                    // Set default options for radio/checkbox
-                    if (newType === 'radio' || newType === 'checkbox') {
-                        if (!selectedElement.options || !selectedElement.options.length) {
-                            selectedElement.options = ['Option 1', 'Option 2', 'Option 3'];
-                        }
-                        // Also store in question_config
-                        selectedElement.question_config.options = selectedElement.options;
-                        delete selectedElement.question_config.anonymous_answers;
-                    } else {
-                        delete selectedElement.options;
-                        if (selectedElement.question_config) {
-                            delete selectedElement.question_config.options;
-                            delete selectedElement.question_config.options_from_question_id;
-                        }
-                    }
-                    
-                    // Save to quiz structure before autosave
-                    if (self.updateElementPropertiesInQuiz) {
-                        self.updateElementPropertiesInQuiz(selectedElement);
-                    }
-
-                    const currentQuizForSize = self.getCurrentQuiz && self.getCurrentQuiz();
-                    const currentPageIndexForSize = self.getCurrentPageIndex && self.getCurrentPageIndex();
-                    const currentPageForSize = currentQuizForSize && currentQuizForSize.pages && currentQuizForSize.pages[currentPageIndexForSize];
-                    const participantConfigs = currentPageForSize && currentPageForSize.views && currentPageForSize.views.participant && currentPageForSize.views.participant.local_element_configs;
-                    const answerInputConfig = participantConfigs && participantConfigs[selectedElement.id] && participantConfigs[selectedElement.id].answer_input_config;
-                    if (answerInputConfig) {
-                        const previousDefault = { width: 380, height: 175 };
-                        const drawDefault = { width: 380, height: 280 };
-                        const stopwatchDefault = { width: 370, height: 120 };
-                        const isGenericDefault = Number(answerInputConfig.width) === previousDefault.width && Number(answerInputConfig.height) === previousDefault.height;
-                        const isDrawDefault = Number(answerInputConfig.width) === drawDefault.width && Number(answerInputConfig.height) === drawDefault.height;
-                        const isStopwatchDefault = Number(answerInputConfig.width) === stopwatchDefault.width && Number(answerInputConfig.height) === stopwatchDefault.height;
-                        if (newType === 'draw' && (isGenericDefault || isStopwatchDefault)) {
-                            answerInputConfig.width = drawDefault.width;
-                            answerInputConfig.height = drawDefault.height;
-                        } else if (newType !== 'draw' && newType !== 'stopwatch' && isDrawDefault) {
-                            answerInputConfig.width = previousDefault.width;
-                            answerInputConfig.height = previousDefault.height;
-                        }
-                    }
-                    
-                    // Child elements (answer_input, answer_display) inherit properties from parent
-                    // No need to update them separately - they're generated from parent element data
-                    
-                    self.render(); // Re-render to show/hide options
-                    self.renderCanvas(); // Re-render canvas to show updated answer input
-                    self.autosaveQuiz();
-                };
-                
-                answerTypeGroup.appendChild(answerTypeLabel);
-                answerTypeGroup.appendChild(answerTypeSelect);
-                container.appendChild(answerTypeGroup);
-
-                const selectedType = (selectedElement.question_config && selectedElement.question_config.question_type) || selectedElement.answer_type || 'text';
-
-                if (selectedType === 'text') {
-                    const anonymousGroup = document.createElement('div');
-                    anonymousGroup.className = 'property-group';
-                    const anonymousLabel = document.createElement('label');
-                    anonymousLabel.style.cssText = 'display: flex; align-items: center; gap: 0.4rem; cursor: pointer;';
-                    const anonymousCheckbox = document.createElement('input');
-                    anonymousCheckbox.type = 'checkbox';
-                    anonymousCheckbox.checked = !!(selectedElement.question_config && selectedElement.question_config.anonymous_answers);
-                    anonymousCheckbox.onchange = () => {
-                        if (!selectedElement.question_config) {
-                            selectedElement.question_config = {};
-                        }
-                        selectedElement.question_config.anonymous_answers = anonymousCheckbox.checked;
-                        if (self.updateElementPropertiesInQuiz) {
-                            self.updateElementPropertiesInQuiz(selectedElement);
-                        }
-                        self.autosaveQuiz();
-                    };
-                    anonymousLabel.appendChild(anonymousCheckbox);
-                    anonymousLabel.appendChild(document.createTextNode('Show answers anonymously on display'));
-                    anonymousGroup.appendChild(anonymousLabel);
-                    container.appendChild(anonymousGroup);
-                }
-
-                if (selectedType === 'image_click' || selectedType === 'image') {
-                    const mainImageGroup = document.createElement('div');
-                    mainImageGroup.className = 'property-group';
-                    const mainImageLabel = document.createElement('label');
-                    mainImageLabel.style.cssText = 'display: flex; align-items: center; gap: 0.4rem; cursor: pointer;';
-                    const mainImageCheckbox = document.createElement('input');
-                    mainImageCheckbox.type = 'checkbox';
-                    mainImageCheckbox.checked = !!(selectedElement.question_config && selectedElement.question_config.show_on_main_image);
-                    mainImageCheckbox.onchange = () => {
-                        if (!selectedElement.question_config) {
-                            selectedElement.question_config = {};
-                        }
-                        selectedElement.question_config.show_on_main_image = mainImageCheckbox.checked;
-                        if (self.updateElementPropertiesInQuiz) {
-                            self.updateElementPropertiesInQuiz(selectedElement);
-                        }
-                        self.autosaveQuiz();
-                    };
-                    mainImageLabel.appendChild(mainImageCheckbox);
-                    mainImageLabel.appendChild(document.createTextNode('Show on main image'));
-                    mainImageGroup.appendChild(mainImageLabel);
-                    container.appendChild(mainImageGroup);
-                }
-
-                if (selectedType === 'radio' || selectedType === 'checkbox') {
-                    const sourceGroup = document.createElement('div');
-                    sourceGroup.className = 'property-group';
-                    const sourceLabel = document.createElement('label');
-                    sourceLabel.textContent = 'Use answers from';
-                    const sourceSelect = document.createElement('select');
-                    sourceSelect.style.cssText = 'width: 100%; padding: 0.5rem; border: 1px solid #ddd; border-radius: 4px;';
-
-                    const noneOption = document.createElement('option');
-                    noneOption.value = '';
-                    noneOption.textContent = 'Typed options';
-                    sourceSelect.appendChild(noneOption);
-
-                    const currentQuiz = self.getCurrentQuiz();
-                    const currentSource = (selectedElement.question_config && selectedElement.question_config.options_from_question_id) || '';
-                    (currentQuiz && currentQuiz.pages ? currentQuiz.pages : []).forEach((page, pageIndex) => {
-                        Object.keys(page.elements || {}).forEach((elementId) => {
-                            const element = page.elements[elementId];
-                            if (!element || !element.is_question || elementId === selectedElement.id) {
-                                return;
-                            }
-                            const questionType = (element.question_config && element.question_config.question_type) || 'text';
-                            if (questionType !== 'text') {
-                                return;
-                            }
-                            const option = document.createElement('option');
-                            option.value = elementId;
-                            const title = (element.question_config && element.question_config.question_title) || element.element_name || 'Text question';
-                            option.textContent = (page.name || ('Page ' + (pageIndex + 1))) + ': ' + title;
-                            if (currentSource === elementId) {
-                                option.selected = true;
-                            }
-                            sourceSelect.appendChild(option);
-                        });
-                    });
-
-                    sourceSelect.onchange = () => {
-                        if (!selectedElement.question_config) {
-                            selectedElement.question_config = {};
-                        }
-                        if (sourceSelect.value) {
-                            selectedElement.question_config.options_from_question_id = sourceSelect.value;
-                        } else {
-                            delete selectedElement.question_config.options_from_question_id;
-                        }
-                        if (self.updateElementPropertiesInQuiz) {
-                            self.updateElementPropertiesInQuiz(selectedElement);
-                        }
-                        self.render();
-                        self.autosaveQuiz();
-                    };
-                    sourceGroup.appendChild(sourceLabel);
-                    sourceGroup.appendChild(sourceSelect);
-                    container.appendChild(sourceGroup);
-                }
-                
-                // Correct Answer input - only shown if element is a question
-                const correctAnswerGroup = document.createElement('div');
-                correctAnswerGroup.className = 'property-group';
-                const correctAnswerLabel = document.createElement('label');
-                correctAnswerLabel.textContent = 'Correct Answer';
-                correctAnswerGroup.appendChild(correctAnswerLabel);
-                
-                // Function to render correct answer input based on answer type
-                const renderCorrectAnswerInput = () => {
-                    // Clear existing correct answer input
-                    const existingInput = correctAnswerGroup.querySelector('.correct-answer-input-container');
-                    if (existingInput) {
-                        existingInput.remove();
-                    }
-                    
-                    const currentType = (selectedElement.question_config && selectedElement.question_config.question_type) || 'text';
-                    // Extract correct_answer: check question_config first, then direct property (for backwards compatibility)
-                    const currentCorrectAnswer = (selectedElement.question_config && selectedElement.question_config.question_correct_answer !== undefined) 
-                        ? selectedElement.question_config.question_correct_answer 
-                        : (selectedElement.question_correct_answer !== undefined ? selectedElement.question_correct_answer : 
-                           (selectedElement.correct_answer !== undefined ? selectedElement.correct_answer : ''));
-                    
-                    const inputContainer = document.createElement('div');
-                    inputContainer.className = 'correct-answer-input-container';
-                    inputContainer.style.cssText = 'margin-top: 0.5rem;';
-                    
-                    // Function to save correct answer
-                    const saveCorrectAnswer = (value) => {
-                        const currentSelected = (self.getSelectedElement && self.getSelectedElement()) || selectedElement;
-                        const targetElement = (currentSelected && currentSelected.id === selectedElement.id)
-                            ? currentSelected
-                            : selectedElement;
-                        if (!targetElement.question_config) {
-                            targetElement.question_config = {};
-                        }
-                        // Preserve question_type when saving correct answer
-                        if (!targetElement.question_config.question_type) {
-                            targetElement.question_config.question_type = targetElement.answer_type || 'text';
-                        }
-                        // Normalize multiple_choice to radio
-                        if (targetElement.question_config.question_type === 'multiple_choice') {
-                            targetElement.question_config.question_type = 'radio';
-                        }
-                        targetElement.question_config.question_correct_answer = value;
-                        targetElement.question_correct_answer = value; // Backwards compatibility
-                        if (selectedElement && selectedElement !== targetElement) {
-                            if (!selectedElement.question_config) {
-                                selectedElement.question_config = {};
-                            }
-                            selectedElement.question_config.question_correct_answer = value;
-                            selectedElement.question_correct_answer = value;
-                        }
-                        
-                        // Save to quiz structure
-                        const currentQuiz = self.getCurrentQuiz();
-                        const currentPageIndex = self.getCurrentPageIndex();
-                        let currentPage = currentQuiz.pages[currentPageIndex];
-                        if (!currentPage || !currentPage.elements || !currentPage.elements[targetElement.id]) {
-                            return;
-                        }
-                        if (Editor.QuizStructure.elementBelongsToPage &&
-                            !Editor.QuizStructure.elementBelongsToPage(currentPage, targetElement)) {
-                            return;
-                        }
-                        
-                        if (currentPage && Editor.QuizStructure && Editor.QuizStructure.setPageElement) {
-                            currentPage = Editor.QuizStructure.setPageElement(currentPage, targetElement);
-                            if (currentQuiz && currentQuiz.pages && currentQuiz.pages[currentPageIndex] !== currentPage) {
-                                currentQuiz.pages[currentPageIndex] = currentPage;
-                            }
-                        } else if (currentPage.elements[targetElement.id].question_config) {
-                            currentPage.elements[targetElement.id].question_config.question_correct_answer = value;
-                        }
-                    };
-
-                    const readQuestionOptions = () => {
-                        const topOptions = selectedElement.options;
-                        const configOptions = selectedElement.question_config && selectedElement.question_config.options;
-                        if (Array.isArray(topOptions) && topOptions.length) {
-                            return topOptions;
-                        }
-                        if (Array.isArray(configOptions) && configOptions.length) {
-                            return configOptions;
-                        }
-                        return Array.isArray(topOptions) ? topOptions : (Array.isArray(configOptions) ? configOptions : []);
-                    };
-                    
-                    if (currentType === 'text' || currentType === 'stopwatch') {
-                        // Text input for text and stopwatch
-                        const textInput = document.createElement('input');
-                        textInput.type = 'text';
-                        textInput.dataset.elementId = selectedElement.id;
-                        textInput.value = currentCorrectAnswer || '';
-                        textInput.style.cssText = 'width: 100%; padding: 0.5rem; border: 1px solid #ddd; border-radius: 4px;';
-                        textInput.dataset.interacting = 'false';
-                        
-                        const debouncedAutosave = self.debounce(() => {
-                            self.autosaveQuiz();
-                        }, 500);
-
-                        const persistCorrectAnswer = () => {
-                            saveCorrectAnswer(textInput.value);
-                            debouncedAutosave();
-                        };
-                        
-                        textInput.addEventListener('focus', () => {
-                            textInput.dataset.interacting = 'true';
-                        });
-                        textInput.addEventListener('blur', () => {
-                            // Save immediately and synchronously before allowing re-render
-                            // This ensures the value is saved even if the panel re-renders
-                            saveCorrectAnswer(textInput.value);
-                            self.autosaveQuiz();
-                            // Set interacting to false after save completes
-                            textInput.dataset.interacting = 'false';
-                        });
-                        textInput.addEventListener('input', () => {
-                            persistCorrectAnswer();
-                        });
-                        
-                        inputContainer.appendChild(textInput);
-                    } else if (currentType === 'radio') {
-                        // Dropdown for multiple choice (radio)
-                        const select = document.createElement('select');
-                        select.style.cssText = 'width: 100%; padding: 0.5rem; border: 1px solid #ddd; border-radius: 4px;';
-                        select.dataset.elementId = selectedElement.id;
-                        select.dataset.correctAnswer = 'true';
-                        select.dataset.interacting = 'false';
-                        
-                        const options = readQuestionOptions();
-                        
-                        // Add empty option
-                        const emptyOption = document.createElement('option');
-                        emptyOption.value = '';
-                        emptyOption.textContent = '-- Select --';
-                        select.appendChild(emptyOption);
-                        
-                        options.forEach(option => {
-                            const optionEl = document.createElement('option');
-                            optionEl.value = option;
-                            optionEl.textContent = option;
-                            if (currentCorrectAnswer === option) {
-                                optionEl.selected = true;
-                            }
-                            select.appendChild(optionEl);
-                        });
-
-                        const persistSelectedCorrectAnswer = () => {
-                            saveCorrectAnswer(select.value);
-                            self.autosaveQuiz();
-                        };
-                        
-                        select.addEventListener('mousedown', () => {
-                            select.dataset.interacting = 'true';
-                        });
-                        select.addEventListener('focus', () => {
-                            select.dataset.interacting = 'true';
-                        });
-                        select.addEventListener('blur', () => {
-                            persistSelectedCorrectAnswer();
-                            select.dataset.interacting = 'false';
-                        });
-                        select.addEventListener('change', persistSelectedCorrectAnswer);
-                        select.addEventListener('input', persistSelectedCorrectAnswer);
-                        
-                        inputContainer.appendChild(select);
-                    } else if (currentType === 'checkbox') {
-                        // Checkboxes for multiple selection
-                        const options = readQuestionOptions();
-                        const selectedAnswers = Array.isArray(currentCorrectAnswer) ? currentCorrectAnswer : 
-                                               (currentCorrectAnswer ? [currentCorrectAnswer] : []);
-                        
-                        options.forEach(option => {
-                            const label = document.createElement('label');
-                            label.style.cssText = 'display: flex; align-items: center; gap: 0.5rem; padding: 0.25rem 0; cursor: pointer;';
-                            
-                            const checkbox = document.createElement('input');
-                            checkbox.type = 'checkbox';
-                            checkbox.value = option;
-                            checkbox.checked = selectedAnswers.includes(option);
-                            checkbox.style.cssText = 'cursor: pointer;';
-                            checkbox.dataset.elementId = selectedElement.id;
-                            checkbox.dataset.correctAnswer = 'true';
-                            
-                            checkbox.onchange = () => {
-                                let newAnswers = Array.from(inputContainer.querySelectorAll('input[type="checkbox"]:checked'))
-                                    .map(cb => cb.value);
-                                saveCorrectAnswer(newAnswers);
-                                self.autosaveQuiz();
-                            };
-                            
-                            label.appendChild(checkbox);
-                            label.appendChild(document.createTextNode(option));
-                            inputContainer.appendChild(label);
-                        });
-                    } else if (currentType === 'draw') {
-                        const drawCorrect = document.createElement('div');
-                        drawCorrect.style.cssText = 'border: 2px solid #ddd; border-radius: 4px; padding: 0.5rem; background: #f9f9f9;';
-
-                        let currentSrc = '';
-                        if (typeof currentCorrectAnswer === 'string') {
-                            currentSrc = currentCorrectAnswer;
-                        } else if (currentCorrectAnswer && typeof currentCorrectAnswer === 'object') {
-                            currentSrc = currentCorrectAnswer.url || currentCorrectAnswer.media_url ||
-                                (currentCorrectAnswer.filename ? '/api/media/serve/' + currentCorrectAnswer.filename : '');
-                        }
-
-                        const preview = document.createElement('img');
-                        preview.alt = 'Correct answer picture';
-                        preview.style.cssText = 'max-width: 100%; max-height: 140px; object-fit: contain; display: ' + (currentSrc ? 'block' : 'none') + '; margin-bottom: 0.5rem; border: 1px solid #ccc; border-radius: 4px; background: white;';
-                        if (currentSrc) preview.src = normalizeMediaUrlSafe(currentSrc);
-                        drawCorrect.appendChild(preview);
-
-                        const hint = document.createElement('div');
-                        hint.style.cssText = 'font-size: 0.9rem; color: #666; margin-bottom: 0.5rem;';
-                        hint.textContent = currentSrc ? 'Correct answer picture' : 'Upload or choose the correct answer picture';
-                        drawCorrect.appendChild(hint);
-
-                        const chooseBtn = document.createElement('button');
-                        chooseBtn.type = 'button';
-                        chooseBtn.textContent = currentSrc ? 'Change picture' : 'Choose picture';
-                        chooseBtn.style.cssText = 'padding: 0.4rem 0.8rem; cursor: pointer;';
-                        chooseBtn.onclick = function () {
-                            if (!(window.Editor && Editor.MediaModal && Editor.MediaModal.open) && !(window.MediaModal && window.MediaModal.open)) {
-                                return;
-                            }
-                            const openModal = (window.Editor && Editor.MediaModal && Editor.MediaModal.open)
-                                ? Editor.MediaModal.open.bind(Editor.MediaModal)
-                                : window.MediaModal.open.bind(window.MediaModal);
-                            openModal(function (selectedMedia) {
-                                if (!selectedMedia || selectedMedia.media_type !== 'image') return;
-                                const value = selectedMedia.url || (selectedMedia.filename ? '/api/media/serve/' + selectedMedia.filename : '');
-                                if (!value) return;
-                                saveCorrectAnswer(value);
-                                self.autosaveQuiz();
-                                preview.src = normalizeMediaUrlSafe(value);
-                                preview.style.display = 'block';
-                                hint.textContent = 'Correct answer picture';
-                                chooseBtn.textContent = 'Change picture';
-                            }, 'images');
-                        };
-                        drawCorrect.appendChild(chooseBtn);
-                        inputContainer.appendChild(drawCorrect);
-                    } else if (currentType === 'image_click') {
-                        // Image click - show image and allow clicking to set coordinates
-                        const imageContainer = document.createElement('div');
-                        imageContainer.style.cssText = 'border: 2px solid #ddd; border-radius: 4px; padding: 0.5rem; background: #f9f9f9;';
-                        
-                        // Get image source from the question element (if it's an image element)
-                        let imageSrc = null;
-                        if (selectedElement.type === 'image' || selectedElement.media_type === 'image') {
-                            imageSrc = selectedElement.media_url || selectedElement.src || 
-                                      (selectedElement.file_name ? '/api/media/serve/' + selectedElement.file_name : '') ||
-                                      (selectedElement.filename ? '/api/media/serve/' + selectedElement.filename : '');
-                        }
-                        
-                        if (imageSrc) {
-                            const img = document.createElement('img');
-                            // Normalize URL to prevent mixed content errors (HTTP -> HTTPS or absolute -> relative)
-                            img.src = normalizeMediaUrlSafe(imageSrc);
-                            img.style.cssText = 'max-width: 100%; height: auto; cursor: crosshair; border: 1px solid #ccc; border-radius: 4px;';
-                            img.alt = 'Click to set correct answer';
-                            
-                            // Show current coordinates if set
-                            let currentCoords = null;
-                            if (currentCorrectAnswer && typeof currentCorrectAnswer === 'object') {
-                                currentCoords = currentCorrectAnswer;
-                            } else if (currentCorrectAnswer && typeof currentCorrectAnswer === 'string') {
-                                try {
-                                    currentCoords = JSON.parse(currentCorrectAnswer);
-                                } catch (e) {
-                                    // Not JSON, ignore
-                                }
-                            }
-                            
-                            // Draw indicator if coordinates exist
-                            const indicator = document.createElement('div');
-                            indicator.style.cssText = 'position: absolute; width: 20px; height: 20px; border: 3px solid #4CAF50; border-radius: 50%; background: rgba(76, 175, 80, 0.3); pointer-events: none; transform: translate(-50%, -50%); display: none;';
-                            
-                            const wrapper = document.createElement('div');
-                            wrapper.style.cssText = 'position: relative; display: inline-block; width: 100%;';
-                            wrapper.appendChild(img);
-                            wrapper.appendChild(indicator);
-                            
-                            // Function to update indicator position
-                            const updateIndicator = (coords) => {
-                                if (coords && coords.x !== undefined && coords.y !== undefined) {
-                                    indicator.style.left = `${coords.x}%`;
-                                    indicator.style.top = `${coords.y}%`;
-                                    indicator.style.display = 'block';
-                                } else {
-                                    indicator.style.display = 'none';
-                                }
-                            };
-                            
-                            if (currentCoords && currentCoords.x !== undefined && currentCoords.y !== undefined) {
-                                img.onload = () => {
-                                    updateIndicator(currentCoords);
-                                };
-                                if (img.complete) img.onload();
-                            }
-                            
-                            img.onclick = (e) => {
-                                const rect = img.getBoundingClientRect();
-                                const x = ((e.clientX - rect.left) / rect.width) * 100;
-                                const y = ((e.clientY - rect.top) / rect.height) * 100;
-                                
-                                const coords = { x, y };
-                                saveCorrectAnswer(coords);
-                                self.autosaveQuiz();
-                                
-                                // Update indicator and display
-                                updateIndicator(coords);
-                                coordsDisplay.textContent = `Coordinates: (${coords.x.toFixed(1)}%, ${coords.y.toFixed(1)}%)`;
-                            };
-                            
-                            imageContainer.appendChild(wrapper);
-                            
-                            // Show coordinates display
-                            const coordsDisplay = document.createElement('div');
-                            coordsDisplay.style.cssText = 'margin-top: 0.5rem; font-size: 0.9rem; color: #666;';
-                            coordsDisplay.textContent = currentCoords ? 
-                                `Coordinates: (${currentCoords.x.toFixed(1)}%, ${currentCoords.y.toFixed(1)}%)` : 
-                                'Click on the image to set correct answer coordinates';
-                            imageContainer.appendChild(coordsDisplay);
-                        } else {
-                            const noImageMsg = document.createElement('div');
-                            noImageMsg.style.cssText = 'padding: 1rem; text-align: center; color: #999; font-style: italic;';
-                            noImageMsg.textContent = 'This question element must be an image to set coordinates';
-                            imageContainer.appendChild(noImageMsg);
-                        }
-                        
-                        inputContainer.appendChild(imageContainer);
-                    }
-                    
-                    correctAnswerGroup.appendChild(inputContainer);
-                };
-                
-                // Initial render
-                renderCorrectAnswerInput();
-                
-                // Re-render when answer type changes
-                const originalOnChange = answerTypeSelect.onchange;
-                answerTypeSelect.onchange = () => {
-                    originalOnChange();
-                    renderCorrectAnswerInput();
-                };
-                
-                container.appendChild(correctAnswerGroup);
-                
-                // Timer Start Method for stopwatch questions
-                const currentType = (selectedElement.question_config && selectedElement.question_config.question_type) || 'text';
-                if (currentType === 'stopwatch') {
-                    const timerStartMethodGroup = document.createElement('div');
-                    timerStartMethodGroup.className = 'property-group';
-                    const timerStartMethodLabel = document.createElement('label');
-                    timerStartMethodLabel.textContent = 'Timer Start Method';
-                    timerStartMethodGroup.appendChild(timerStartMethodLabel);
-                    
-                    const timerStartMethodSelect = document.createElement('select');
-                    timerStartMethodSelect.style.width = '100%';
-                    timerStartMethodSelect.style.padding = '0.5rem';
-                    timerStartMethodSelect.style.border = '1px solid #ddd';
-                    timerStartMethodSelect.style.borderRadius = '4px';
-                    
-                    // Get current timer start method (default to 'user')
-                    const currentTimerStartMethod = (selectedElement.question_config && selectedElement.question_config.timer_start_method) || 'user';
-                    
-                    // Check if the question element is playable
-                    let isPlayable = false;
-                    // If this is a child element (answer_input), find the parent question
-                    if (selectedElement.parent_id) {
-                        const currentQuiz = self.getCurrentQuiz();
-                        const currentPageIndex = self.getCurrentPageIndex();
-                        if (currentQuiz && currentQuiz.pages && currentQuiz.pages[currentPageIndex]) {
-                            const page = currentQuiz.pages[currentPageIndex];
-                            if (page.elements && page.elements[selectedElement.parent_id]) {
-                                const parentElement = page.elements[selectedElement.parent_id];
-                                if (window.ElementTypes && window.ElementTypes.isElementPlayable) {
-                                    isPlayable = window.ElementTypes.isElementPlayable(parentElement);
-                                } else {
-                                    isPlayable = (parentElement.type === 'audio' || parentElement.type === 'video' || parentElement.type === 'counter' ||
-                                                 parentElement.media_type === 'audio' || parentElement.media_type === 'video');
-                                }
-                            }
-                        }
-                    } else {
-                        // This is the question element itself
-                        if (window.ElementTypes && window.ElementTypes.isElementPlayable) {
-                            isPlayable = window.ElementTypes.isElementPlayable(selectedElement);
-                        } else {
-                            isPlayable = (selectedElement.type === 'audio' || selectedElement.type === 'video' || selectedElement.type === 'counter' ||
-                                         selectedElement.media_type === 'audio' || selectedElement.media_type === 'video');
-                        }
-                    }
-                    
-                    // Add options
-                    const options = [
-                        { value: 'user', label: 'User' },
-                        { value: 'on_appear', label: 'On Appear' }
-                    ];
-                    
-                    // Add playable-only options if element is playable
-                    if (isPlayable) {
-                        options.push(
-                            { value: 'on_play', label: 'On Play' },
-                            { value: 'on_end', label: 'On End' }
-                        );
-                    }
-                    
-                    options.forEach(option => {
-                        const optionEl = document.createElement('option');
-                        optionEl.value = option.value;
-                        optionEl.textContent = option.label;
-                        if (currentTimerStartMethod === option.value) {
-                            optionEl.selected = true;
-                        }
-                        timerStartMethodSelect.appendChild(optionEl);
-                    });
-                    
-                    timerStartMethodSelect.onchange = () => {
-                        const newMethod = timerStartMethodSelect.value;
-                        if (!selectedElement.question_config) {
-                            selectedElement.question_config = {};
-                        }
-                        selectedElement.question_config.timer_start_method = newMethod;
-                        
-                        // Save to quiz structure
-                        if (self.updateElementPropertiesInQuiz) {
-                            self.updateElementPropertiesInQuiz(selectedElement);
-                        }
-                        
-                        self.autosaveQuiz();
-                    };
-                    
-                    timerStartMethodGroup.appendChild(timerStartMethodSelect);
-                    container.appendChild(timerStartMethodGroup);
-                }
-                
-                // Options for radio/checkbox
-                if (currentType === 'radio' || currentType === 'checkbox') {
-                    const sourcedFrom = selectedElement.question_config && selectedElement.question_config.options_from_question_id;
-                    const optionsDiv = document.createElement('div');
-                    optionsDiv.className = 'property-group';
-                    if (sourcedFrom) {
-                        optionsDiv.innerHTML = '<label>Options</label><div style="color:#666;font-size:0.9rem;">Options are filled from the collected answers during the quiz.</div>';
-                        container.appendChild(optionsDiv);
-                    } else {
-                    optionsDiv.innerHTML = '<label>Options (one per line)</label>';
-                    const textarea = document.createElement('textarea');
-                    textarea.value = (selectedElement.options || []).join('\n');
-                    textarea.rows = 5;
-                    textarea.style.width = '100%';
-                    textarea.style.padding = '0.5rem';
-                    textarea.style.border = '1px solid #ddd';
-                    textarea.style.borderRadius = '4px';
-                    textarea.onchange = () => {
-                        selectedElement.options = textarea.value.split('\n').filter(o => o.trim());
-                        // Also store in question_config
-                        if (!selectedElement.question_config) {
-                            selectedElement.question_config = {};
-                        }
-                        selectedElement.question_config.options = selectedElement.options;
-                        
-                        // Save to quiz structure before autosave
-                        if (self.updateElementPropertiesInQuiz) {
-                            self.updateElementPropertiesInQuiz(selectedElement);
-                        }
-                        
-                        // Re-render correct answer input to update options
-                        renderCorrectAnswerInput();
-                        
-                        // Child elements (answer_input, answer_display) inherit options from parent
-                        // No need to update them separately - they're generated from parent element data
-                        
-                        self.renderCanvas(); // Re-render to update child elements
-                        self.autosaveQuiz();
-                    };
-                    optionsDiv.appendChild(textarea);
-                    container.appendChild(optionsDiv);
-                    }
-                }
+                const questionHint = document.createElement('div');
+                questionHint.className = 'property-group';
+                questionHint.style.cssText = 'color:#666;font-size:0.9rem;margin-bottom:0.5rem;';
+                questionHint.textContent = 'Question settings are on the Question tab.';
+                container.appendChild(questionHint);
             }
         }
         
         // Audio controls for audio/video elements (only on display view)
-        if ((selectedElement.view === 'display' || !selectedElement.view) && 
+        if ((selectedElement.view === 'display' || !selectedElement.view) &&
+            selectedElement.type !== 'music_timer' &&
             (selectedElement.type === 'audio' || selectedElement.media_type === 'audio' || 
              selectedElement.type === 'video' || selectedElement.media_type === 'video')) {
             const audioGroup = document.createElement('div');
@@ -2199,33 +1356,116 @@
         
         // Media-specific properties
         if (['image', 'video', 'audio'].includes(selectedElement.type) || selectedElement.media_type) {
-            if (selectedElement.media_url || selectedElement.url) {
-                const mediaUrlGroup = document.createElement('div');
-                mediaUrlGroup.className = 'property-group';
-                const mediaUrlLabel = document.createElement('label');
-                mediaUrlLabel.textContent = 'Media URL';
-                const mediaUrlInput = document.createElement('input');
-                mediaUrlInput.type = 'text';
-                mediaUrlInput.value = selectedElement.media_url || selectedElement.url || '';
-                mediaUrlInput.style.cssText = 'width: 100%; padding: 0.5rem; border: 1px solid #ddd; border-radius: 4px;';
-                mediaUrlInput.onchange = () => {
-                    if (selectedElement.media_url !== undefined) {
-                        selectedElement.media_url = mediaUrlInput.value.trim();
-                    } else {
-                        selectedElement.url = mediaUrlInput.value.trim();
-                    }
+            const currentMediaUrl = selectedElement.media_url || selectedElement.url || selectedElement.src ||
+                (selectedElement.file_name ? '/api/media/serve/' + selectedElement.file_name : '') ||
+                (selectedElement.filename ? '/api/media/serve/' + selectedElement.filename : '');
+            const mediaUrlGroup = document.createElement('div');
+            mediaUrlGroup.className = 'property-group';
+            const mediaUrlLabel = document.createElement('label');
+            mediaUrlLabel.textContent = 'Media URL';
+            const mediaUrlInput = document.createElement('input');
+            mediaUrlInput.type = 'text';
+            mediaUrlInput.value = currentMediaUrl;
+            mediaUrlInput.style.cssText = 'width: 100%; padding: 0.5rem; border: 1px solid #ddd; border-radius: 4px;';
+            mediaUrlInput.onchange = () => {
+                const nextUrl = mediaUrlInput.value.trim();
+                selectedElement.media_url = nextUrl;
+                selectedElement.src = nextUrl;
+                selectedElement.url = nextUrl;
+                if (!selectedElement.properties || typeof selectedElement.properties !== 'object') {
+                    selectedElement.properties = {};
+                }
+                selectedElement.properties.media_url = nextUrl;
+                selectedElement.properties.src = nextUrl;
+                selectedElement.properties.url = nextUrl;
+                if (selectedElement.type === 'music_timer' && window.MusicTimer) {
+                    window.MusicTimer.ensurePlayControls(selectedElement);
+                }
+                if (self.updateElementPropertiesInQuiz) {
+                    self.updateElementPropertiesInQuiz(selectedElement);
+                }
+                if (self.renderCanvas) {
+                    self.renderCanvas();
+                } else {
                     self.updateElementDisplay();
+                }
+                self.autosaveQuiz();
+            };
+            mediaUrlGroup.appendChild(mediaUrlLabel);
+            mediaUrlGroup.appendChild(mediaUrlInput);
+
+            const changeMediaButton = document.createElement('button');
+            changeMediaButton.type = 'button';
+            changeMediaButton.textContent = 'Change media';
+            changeMediaButton.style.cssText = 'margin-top: 0.5rem; padding: 0.4rem 0.8rem; cursor: pointer;';
+            changeMediaButton.onclick = () => {
+                const openModal = (window.Editor && Editor.MediaModal && Editor.MediaModal.open)
+                    ? Editor.MediaModal.open.bind(Editor.MediaModal)
+                    : (window.MediaModal && window.MediaModal.open ? window.MediaModal.open.bind(window.MediaModal) : null);
+                if (!openModal) return;
+
+                const currentType = selectedElement.media_type || selectedElement.type;
+                const defaultTab = currentType === 'audio' ? 'audio' : (currentType === 'video' ? 'video' : 'images');
+                openModal((selectedMedia) => {
+                    if (!selectedMedia) return;
+                    const nextUrl = selectedMedia.url || (selectedMedia.filename ? '/api/media/serve/' + selectedMedia.filename : '');
+                    if (!nextUrl) return;
+
+                    const nextType = selectedMedia.media_type || currentType;
+                    selectedElement.media_url = nextUrl;
+                    selectedElement.src = nextUrl;
+                    selectedElement.url = nextUrl;
+                    selectedElement.filename = selectedMedia.filename || '';
+                    selectedElement.file_name = selectedMedia.filename || '';
+                    selectedElement.media_type = nextType;
+                    if (!selectedElement.properties || typeof selectedElement.properties !== 'object') {
+                        selectedElement.properties = {};
+                    }
+                    selectedElement.properties.media_url = nextUrl;
+                    selectedElement.properties.src = nextUrl;
+                    selectedElement.properties.url = nextUrl;
+                    selectedElement.properties.filename = selectedElement.filename;
+                    selectedElement.properties.file_name = selectedElement.file_name;
+                    selectedElement.properties.media_type = nextType;
+                    if (selectedElement.type !== 'music_timer' && ['image', 'video', 'audio', 'media'].includes(selectedElement.type)) {
+                        selectedElement.type = nextType;
+                    }
+                    if (selectedElement.type === 'music_timer' && window.MusicTimer) {
+                        window.MusicTimer.ensurePlayControls(selectedElement);
+                    }
+
+                    if (self.updateElementPropertiesInQuiz) {
+                        self.updateElementPropertiesInQuiz(selectedElement);
+                    }
+                    const currentQuiz = self.getCurrentQuiz ? self.getCurrentQuiz() : null;
+                    const currentPageIndex = self.getCurrentPageIndex ? self.getCurrentPageIndex() : 0;
+                    const page = currentQuiz && currentQuiz.pages && currentQuiz.pages[currentPageIndex];
+                    if (page && page.elements && page.elements[selectedElement.id]) {
+                        page.elements[selectedElement.id].type = selectedElement.type;
+                    }
+
+                    if (self.renderCanvas) {
+                        self.renderCanvas();
+                    }
+                    if (typeof selectElement === 'function') {
+                        selectElement(selectedElement);
+                    } else if (Editor.PropertiesPanel && Editor.PropertiesPanel.render) {
+                        Editor.PropertiesPanel.render();
+                    }
                     self.autosaveQuiz();
-                };
-                mediaUrlGroup.appendChild(mediaUrlLabel);
-                mediaUrlGroup.appendChild(mediaUrlInput);
-                container.appendChild(mediaUrlGroup);
-            }
+                }, defaultTab);
+            };
+            mediaUrlGroup.appendChild(changeMediaButton);
+            container.appendChild(mediaUrlGroup);
         }
         
         // Counter-specific properties
         if (selectedElement.type === 'counter' && Editor.PropertiesPanel && Editor.PropertiesPanel.renderCounterProperties) {
             Editor.PropertiesPanel.renderCounterProperties.call(self, container, selectedElement);
+        }
+
+        if (selectedElement.type === 'music_timer' && Editor.PropertiesPanel && Editor.PropertiesPanel.renderMusicTimerProperties) {
+            Editor.PropertiesPanel.renderMusicTimerProperties.call(self, container, selectedElement);
         }
         
         // Draw background lives on the participant answer element
@@ -2234,7 +1474,11 @@
             const currentPageIndexForDraw = self.getCurrentPageIndex && self.getCurrentPageIndex();
             const pageForDraw = currentQuizForDraw && currentQuizForDraw.pages && currentQuizForDraw.pages[currentPageIndexForDraw];
             const parentQuestion = pageForDraw && pageForDraw.elements && pageForDraw.elements[selectedElement.parent_id];
-            const parentType = parentQuestion && ((parentQuestion.question_config && parentQuestion.question_config.question_type) || parentQuestion.answer_type);
+            const questionRecord = (window.QuestionUtils && pageForDraw)
+                ? QuestionUtils.findQuestionOnPage(pageForDraw, selectedElement.question_id || selectedElement.parent_id)
+                : null;
+            const questionConfig = (questionRecord && questionRecord.question) || (parentQuestion && parentQuestion.question_config) || {};
+            const parentType = questionConfig.question_type || (parentQuestion && parentQuestion.answer_type);
             if (parentQuestion && parentType === 'draw') {
                 if (!parentQuestion.question_config) parentQuestion.question_config = {};
                 const drawBgGroup = document.createElement('div');
@@ -2250,13 +1494,27 @@
                         (parentQuestion.filename ? '/api/media/serve/' + parentQuestion.filename : '') ||
                         ((parentQuestion.properties && (parentQuestion.properties.media_url || parentQuestion.properties.src)) || ''))
                     : '';
-                let currentMode = parentQuestion.question_config.draw_background || '';
+                let currentMode = questionConfig.draw_background || '';
                 if (!currentMode) currentMode = parentImageSrc ? 'picture' : 'blank';
-                let currentPicture = parentQuestion.question_config.draw_background_image || parentImageSrc || '';
+                let currentPicture = questionConfig.draw_background_image || parentImageSrc || '';
 
                 const saveDrawBackground = (mode, picture) => {
-                    parentQuestion.question_config.draw_background = mode;
-                    parentQuestion.question_config.draw_background_image = mode === 'picture' ? (picture || '') : '';
+                    const nextMode = mode;
+                    const nextPicture = mode === 'picture' ? (picture || '') : '';
+                    if (window.QuestionUtils) {
+                        QuestionUtils.ensureQuestions(parentQuestion);
+                        const targetId = selectedElement.question_id || selectedElement.parent_id;
+                        const match = (parentQuestion.questions || []).find(item => item.id === targetId) || parentQuestion.questions[0];
+                        if (match) {
+                            match.draw_background = nextMode;
+                            match.draw_background_image = nextPicture;
+                        }
+                        QuestionUtils.syncPrimary(parentQuestion);
+                    } else {
+                        parentQuestion.question_config.draw_background = nextMode;
+                        parentQuestion.question_config.draw_background_image = nextPicture;
+                    }
+                    parentQuestion.id = selectedElement.parent_id;
                     if (self.updateElementPropertiesInQuiz) {
                         self.updateElementPropertiesInQuiz(parentQuestion);
                     }

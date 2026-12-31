@@ -444,7 +444,10 @@
                 let configKey = 'config';
                 if (el.type === 'answer_input') configKey = 'answer_input_config';
                 else if (el.type === 'answer_display') configKey = 'answer_display_config';
-                else if (el.type === 'audio_control') configKey = 'control_config';
+                else if (el.type === 'audio_control' || el.type === 'music_timer_control') configKey = 'control_config';
+                if ((el.type === 'answer_input' || el.type === 'answer_display') && window.QuestionUtils && QuestionUtils.childLayoutConfig) {
+                    return QuestionUtils.childLayoutConfig(view, el, configKey, true);
+                }
                 if (!parentConfig[configKey]) {
                     parentConfig[configKey] = {};
                 }
@@ -625,30 +628,28 @@
                     }
                     
                     if (el.type === 'answer_input' && currentView === 'participant') {
-                        // answer_input in participant view
-                        if (!parentLocalConfig.answer_input_config) {
-                            parentLocalConfig.answer_input_config = {};
-                        }
+                        const answerInputConfig = (window.QuestionUtils && QuestionUtils.childLayoutConfig)
+                            ? QuestionUtils.childLayoutConfig(view, el, 'answer_input_config', true)
+                            : (parentLocalConfig.answer_input_config || (parentLocalConfig.answer_input_config = {}));
                         if (action === 'alignVertical') {
-                            parentLocalConfig.answer_input_config.x = targetX;
+                            answerInputConfig.x = targetX;
                             el.x = targetX; // Update element's x property for visual update
                         } else if (action === 'alignHorizontal') {
-                            parentLocalConfig.answer_input_config.y = targetY;
+                            answerInputConfig.y = targetY;
                             el.y = targetY; // Update element's y property for visual update
                         }
                     } else if (el.type === 'answer_display' && currentView === 'control') {
-                        // answer_display in control view
-                        if (!parentLocalConfig.answer_display_config) {
-                            parentLocalConfig.answer_display_config = {};
-                        }
+                        const answerDisplayConfig = (window.QuestionUtils && QuestionUtils.childLayoutConfig)
+                            ? QuestionUtils.childLayoutConfig(view, el, 'answer_display_config', true)
+                            : (parentLocalConfig.answer_display_config || (parentLocalConfig.answer_display_config = {}));
                         if (action === 'alignVertical') {
-                            parentLocalConfig.answer_display_config.x = targetX;
+                            answerDisplayConfig.x = targetX;
                             el.x = targetX; // Update element's x property for visual update
                         } else if (action === 'alignHorizontal') {
-                            parentLocalConfig.answer_display_config.y = targetY;
+                            answerDisplayConfig.y = targetY;
                             el.y = targetY; // Update element's y property for visual update
                         }
-                    } else if (el.type === 'audio_control' && currentView === 'control') {
+                    } else if ((el.type === 'audio_control' || el.type === 'music_timer_control') && currentView === 'control') {
                         // audio_control in control view
                         if (!parentLocalConfig.control_config) {
                             parentLocalConfig.control_config = {};
@@ -827,8 +828,14 @@
                     configKey = 'answer_input_config';
                 } else if (element.type === 'answer_display') {
                     configKey = 'answer_display_config';
-                } else if (element.type === 'audio_control') {
+                } else if (element.type === 'audio_control' || element.type === 'music_timer_control') {
                     configKey = 'control_config';
+                }
+                if ((element.type === 'answer_input' || element.type === 'answer_display') && window.QuestionUtils && QuestionUtils.childLayoutConfig) {
+                    const childConfig = QuestionUtils.childLayoutConfig(view, element, configKey, true);
+                    childConfig.width = width;
+                    childConfig.height = height;
+                    return;
                 }
                 if (!parentConfig[configKey]) {
                     parentConfig[configKey] = {};

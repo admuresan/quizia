@@ -129,6 +129,16 @@ RuntimeRenderer.ElementRenderer = (function() {
             case 'counter':
                 renderCounter(el, element);
                 break;
+            case 'music_timer':
+                if (window.MusicTimer) {
+                    window.MusicTimer.renderShape(el, element);
+                }
+                break;
+            case 'music_timer_control':
+                if (mode === 'control' && window.MusicTimerControl) {
+                    window.MusicTimerControl.render(el, element, options);
+                }
+                break;
             case 'audio_control':
                 if (mode === 'control') {
                     renderAudioControl(el, element, options);
@@ -470,7 +480,18 @@ RuntimeRenderer.ElementRenderer = (function() {
     }
     
     function renderCounter(el, element) {
-        const props = element.properties || {};
+        const nestedProps = element.properties || {};
+        const props = {
+            shape: nestedProps.shape || element.shape,
+            text_color: nestedProps.text_color || element.text_color,
+            text_size: nestedProps.text_size || element.text_size,
+            background_color: nestedProps.background_color || element.background_color,
+            border_color: nestedProps.border_color || element.border_color,
+            prefix: nestedProps.prefix !== undefined ? nestedProps.prefix : element.prefix,
+            suffix: nestedProps.suffix !== undefined ? nestedProps.suffix : element.suffix,
+            value: nestedProps.value || element.value,
+            increment: nestedProps.increment || element.increment
+        };
         const shape = props.shape || 'rectangle';
         const textColor = props.text_color || '#000000';
         const textSize = props.text_size || 24;
@@ -810,7 +831,7 @@ RuntimeRenderer.ElementRenderer = (function() {
     
     function renderAnswerInput(el, element, options) {
         let answerType = (element.question_config && element.question_config.question_type) || element.answer_type || 'text';
-        const questionId = element.parent_id;
+        const questionId = element.question_id || element.parent_id;
         const question = options.question || null;
         const submittedAnswer = options.submittedAnswer || null;
         
@@ -889,7 +910,7 @@ RuntimeRenderer.ElementRenderer = (function() {
         
         el.appendChild(container);
         
-        const questionId = element.parent_id;
+        const questionId = element.question_id || element.parent_id;
         const questionTitle = options.questionTitle || 'Question';
         const answers = options.answers || {};
         const participants = options.participants || {};

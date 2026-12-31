@@ -10,7 +10,7 @@ QuestionTypes.Text.ParticipantView = (function() {
     const Common = QuestionTypes.Common;
     
     function render(container, element, options) {
-        const questionId = element.parent_id;
+        const questionId = element.question_id || element.parent_id;
         const questionTitle = options.questionTitle || '';
         const onSubmitCallback = options.onSubmit || options.submitAnswerCallback || null;
         const submittedAnswer = options.submittedAnswer || null;

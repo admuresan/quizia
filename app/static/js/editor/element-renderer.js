@@ -121,7 +121,7 @@ Editor.ElementRenderer = (function() {
         const isMainElement = !insideContainer && !element.parent_id && 
             element.type !== 'answer_input' && element.type !== 'answer_display' && element.type !== 'audio_control';
         const isAnswerDisplay = element.type === 'answer_display';
-        const isAudioControl = element.type === 'audio_control';
+        const isAudioControl = element.type === 'audio_control' || element.type === 'music_timer_control';
         const isAppearanceControl = !insideContainer && element.type === 'appearance_control';
         
         // Add handler for main elements, appearance_control, answer_display, or audio_control
@@ -591,6 +591,15 @@ Editor.ElementRenderer = (function() {
                 if (pageForInput && pageForInput.elements && typeof pageForInput.elements === 'object' && !Array.isArray(pageForInput.elements)) {
                     parentQuestionForInput = pageForInput.elements[element.parent_id] || null;
                 }
+                const questionRecordForInput = (window.QuestionUtils && pageForInput)
+                    ? QuestionUtils.findQuestionOnPage(pageForInput, element.question_id || element.parent_id)
+                    : null;
+                if (questionRecordForInput) {
+                    parentQuestionForInput = Object.assign({}, parentQuestionForInput || {}, {
+                        question_config: questionRecordForInput.question,
+                        question_title: questionRecordForInput.question.question_title || ''
+                    });
+                }
                 
                 // Get question_type from question_config or fallback to old answer_type
                 const parentQuestionType = parentQuestionForInput ? 
@@ -754,12 +763,22 @@ Editor.ElementRenderer = (function() {
                 if (pageForDisplay && pageForDisplay.elements && typeof pageForDisplay.elements === 'object' && !Array.isArray(pageForDisplay.elements)) {
                     parentQuestion = pageForDisplay.elements[element.parent_id] || null;
                 }
+                const questionRecordForDisplay = (window.QuestionUtils && pageForDisplay)
+                    ? QuestionUtils.findQuestionOnPage(pageForDisplay, element.question_id || element.parent_id)
+                    : null;
+                if (questionRecordForDisplay) {
+                    parentQuestion = Object.assign({}, parentQuestion || {}, {
+                        question_config: questionRecordForDisplay.question,
+                        question_title: questionRecordForDisplay.question.question_title || ''
+                    });
+                }
                 
                 // Get question_type - prioritize question element's question_config.question_type as source of truth (matching runtime)
                 // Fallback to old answer_type for backwards compatibility
                 let answerType = null;
                 if (parentQuestion) {
-                    answerType = (parentQuestion.question_config && parentQuestion.question_config.question_type) || parentQuestion.answer_type;
+                    answerType = (element.question_config && element.question_config.question_type) ||
+                        (parentQuestion.question_config && parentQuestion.question_config.question_type) || parentQuestion.answer_type;
                 }
                 if (!answerType && pageForDisplay && pageForDisplay.elements && typeof pageForDisplay.elements === 'object' && !Array.isArray(pageForDisplay.elements)) {
                     // Try to get it from the associated answer_input element
@@ -1214,9 +1233,37 @@ Editor.ElementRenderer = (function() {
                     el.style.alignItems = 'flex-start'; // left or default
                 }
                 break;
+            case 'music_timer':
+                if (window.MusicTimer) {
+                    window.MusicTimer.renderShape(el, element);
+                    if (window.MusicTimerControl && window.MusicTimerControl.restoreSampleCounts) {
+                        window.MusicTimerControl.restoreSampleCounts();
+                    }
+                }
+                break;
+            case 'music_timer_control':
+                if (window.MusicTimerControl) {
+                    const quizForTimer = getCurrentQuizCallback ? getCurrentQuizCallback() : null;
+                    const pageIndexForTimer = getCurrentPageIndexCallback ? getCurrentPageIndexCallback() : 0;
+                    const pageForTimer = quizForTimer && quizForTimer.pages ? quizForTimer.pages[pageIndexForTimer] : null;
+                    window.MusicTimerControl.render(el, element, { mode: 'editor', page: pageForTimer });
+                }
+                break;
             case 'counter':
-                // Render counter element
-                const props = element.properties || {};
+                // Render counter element. Editor view elements may carry these
+                // settings either nested or flattened onto the element.
+                const nestedProps = element.properties || {};
+                const props = {
+                    shape: nestedProps.shape || element.shape,
+                    text_color: nestedProps.text_color || element.text_color,
+                    text_size: nestedProps.text_size || element.text_size,
+                    background_color: nestedProps.background_color || element.background_color,
+                    border_color: nestedProps.border_color || element.border_color,
+                    prefix: nestedProps.prefix !== undefined ? nestedProps.prefix : element.prefix,
+                    suffix: nestedProps.suffix !== undefined ? nestedProps.suffix : element.suffix,
+                    value: nestedProps.value || element.value,
+                    increment: nestedProps.increment || element.increment
+                };
                 const shape = props.shape || 'rectangle';
                 const textColor = props.text_color || '#000000';
                 const textSize = props.text_size || 24;
@@ -1330,14 +1377,14 @@ Editor.ElementRenderer = (function() {
         }
         
         // Add resize handles for counter elements
-        if (element.type === 'counter') {
+        if (element.type === 'counter' || element.type === 'music_timer') {
             Editor.InteractionHandlers.addResizeHandles(el, element);
         }
         
         // Add resize handles for child elements (audio_control, answer_input, answer_display, appearance_control)
         // But not if inside a container (participant view question containers)
         // Note: navigation_control elements are static buttons and not editable
-        if (!insideContainer && ['audio_control', 'answer_input', 'answer_display', 'appearance_control'].includes(element.type)) {
+        if (!insideContainer && ['audio_control', 'music_timer_control', 'answer_input', 'answer_display', 'appearance_control'].includes(element.type)) {
             Editor.InteractionHandlers.addResizeHandles(el, element);
         }
 

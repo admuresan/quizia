@@ -208,6 +208,7 @@
         });
         
         buttons.forEach(btn => {
+            if (btn.classList && btn.classList.contains('music-timer-play-btn')) return;
             if (playing) {
                 btn.innerHTML = '⏸';
                 btn.classList.add('playing');

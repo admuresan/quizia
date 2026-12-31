@@ -19,6 +19,36 @@ function isAnswerOverlayVisible(questionId) {
 }
 window.isAnswerOverlayVisible = isAnswerOverlayVisible;
 
+function pageQuestionItems(page) {
+    if (window.QuestionUtils && QuestionUtils.pageQuestions) {
+        return QuestionUtils.pageQuestions(page);
+    }
+    const items = [];
+    Object.keys((page && page.elements) || {}).forEach(function (elementId) {
+        const element = page.elements[elementId];
+        if (element && element.is_question) {
+            items.push({
+                id: elementId,
+                elementId: elementId,
+                element: element,
+                config: element.question_config || {}
+            });
+        }
+    });
+    return items;
+}
+
+function questionRecordForId(page, questionId) {
+    if (window.QuestionUtils && QuestionUtils.findQuestionOnPage) {
+        return QuestionUtils.findQuestionOnPage(page, questionId);
+    }
+    const element = page && page.elements && page.elements[questionId];
+    if (element && element.is_question) {
+        return { element: element, elementId: questionId, question: element.question_config || {}, questionId: questionId };
+    }
+    return null;
+}
+
 function syncAnswerDisplayToggles() {
     document.querySelectorAll('.answer-display-toggle').forEach(function (toggle) {
         const questionId = toggle.dataset.questionId;
@@ -138,6 +168,8 @@ document.addEventListener('DOMContentLoaded', () => {
             lastVersion = data.version;
         }
         applyAnswerOverlayFromData(data);
+        window.mediaReadyState = data.media_ready || {};
+        window.mediaLoadPercent = data.media_percent || {};
         updateNavigationButtons();
         updateControlScores();
         loadPage();
@@ -164,6 +196,8 @@ document.addEventListener('DOMContentLoaded', () => {
             lastVersion = data.version;
         }
         applyAnswerOverlayFromData(data);
+        window.mediaReadyState = {};
+        window.mediaLoadPercent = {};
         loadPage();
         updateNavigationButtons();
         updateControlScores();
@@ -178,6 +212,8 @@ document.addEventListener('DOMContentLoaded', () => {
             quiz = data.quiz;
         }
         applyAnswerOverlayFromData(data);
+        window.mediaReadyState = {};
+        window.mediaLoadPercent = {};
         loadPage();
         updateNavigationButtons();
     });
@@ -212,7 +248,9 @@ document.addEventListener('DOMContentLoaded', () => {
                     Object.keys(displayLocalConfigs).forEach(elementId => {
                         const elementData = elementsDict[elementId];
                         if (elementData && elementData.is_question) {
-                            updateAnswerDisplay(elementId);
+                            pageQuestionItems(page).forEach(function (item) {
+                                if (item.elementId === elementId) updateAnswerDisplay(item.id);
+                            });
                         }
                     });
                 }
@@ -262,7 +300,9 @@ document.addEventListener('DOMContentLoaded', () => {
                     Object.keys(displayLocalConfigs).forEach(elementId => {
                         const elementData = elementsDict[elementId];
                         if (elementData && elementData.is_question) {
-                            updateAnswerDisplay(elementId);
+                            pageQuestionItems(page).forEach(function (item) {
+                                if (item.elementId === elementId) updateAnswerDisplay(item.id);
+                            });
                         }
                     });
                 }
@@ -320,7 +360,9 @@ document.addEventListener('DOMContentLoaded', () => {
             const page = quiz.pages[currentPageIndex];
             Object.keys(page.elements || {}).forEach(function (elementId) {
                 if (page.elements[elementId] && page.elements[elementId].is_question) {
-                    updateAnswerDisplay(elementId);
+                    pageQuestionItems(page).forEach(function (item) {
+                        if (item.elementId === elementId) updateAnswerDisplay(item.id);
+                    });
                 }
             });
         }
@@ -340,12 +382,25 @@ document.addEventListener('DOMContentLoaded', () => {
             .then(function (data) {
                 if (!data) return;
                 if (data.version === lastVersion && lastVersion >= 0) return;
+                if (data.version !== undefined) {
+                    lastVersion = data.version;
+                }
                 applyAnswerOverlayFromData(data);
                 applyScoreSnapshot(data);
                 if (data.visibility) {
                     Object.keys(data.visibility).forEach(function (elementId) {
-                        updateElementToggle(elementId, data.visibility[elementId]);
+                        const visible = !!data.visibility[elementId];
+                        if (quiz && quiz.pages && quiz.pages[currentPageIndex] && quiz.pages[currentPageIndex].elements) {
+                            const elementData = quiz.pages[currentPageIndex].elements[elementId];
+                            if (elementData) {
+                                elementData.appearance_visible = visible;
+                            }
+                        }
+                        updateElementToggle(elementId, visible);
                     });
+                }
+                if (data.media_ready && window.MediaLoadIndicator) {
+                    window.MediaLoadIndicator.apply(data.media_ready, data.media_percent || {});
                 }
                 if (data.media_playing && window.MediaControlManager) {
                     Object.keys(data.media_playing).forEach(function (elementId) {
@@ -409,6 +464,15 @@ document.addEventListener('DOMContentLoaded', () => {
         // Update toggle state when element visibility changes
         const elementId = data.element_id;
         const visible = data.visible;
+        if (data.version !== undefined) {
+            lastVersion = data.version;
+        }
+        if (quiz && quiz.pages && quiz.pages[currentPageIndex] && quiz.pages[currentPageIndex].elements) {
+            const elementData = quiz.pages[currentPageIndex].elements[elementId];
+            if (elementData) {
+                elementData.appearance_visible = visible;
+            }
+        }
         updateElementToggle(elementId, visible);
     });
     
@@ -429,9 +493,27 @@ document.addEventListener('DOMContentLoaded', () => {
             const page = quiz.pages[currentPageIndex];
             Object.keys(page.elements || {}).forEach(function (elementId) {
                 if (page.elements[elementId] && page.elements[elementId].is_question) {
-                    updateAnswerDisplay(elementId);
+                    pageQuestionItems(page).forEach(function (item) {
+                        if (item.elementId === elementId) updateAnswerDisplay(item.id);
+                    });
                 }
             });
+        }
+    });
+
+    socket.on('media_load_state', (data) => {
+        if (!data || data.element_id == null) return;
+        if (data.page_index !== undefined && data.page_index !== currentPageIndex) return;
+        if (window.MediaLoadIndicator) {
+            window.MediaLoadIndicator.setReady(data.element_id, !!data.ready, data.percent);
+        }
+    });
+
+    socket.on('media_load_snapshot', (data) => {
+        if (!data) return;
+        if (data.page_index !== undefined && data.page_index !== currentPageIndex) return;
+        if (window.MediaLoadIndicator) {
+            window.MediaLoadIndicator.apply(data.media_ready || {}, data.media_percent || {});
         }
     });
 
@@ -439,6 +521,12 @@ document.addEventListener('DOMContentLoaded', () => {
         // Update media play/pause state when changed
         const elementId = data.element_id;
         const playing = data.playing;
+        const timerButton = document.querySelector('.music-timer-play-btn[data-element-id="' + elementId + '"]');
+        if (timerButton && window.MusicTimerControl) {
+            if (!playing) window.MusicTimerControl.setPlaying(elementId, null, false);
+            else window.MusicTimerControl.setPlaying(elementId, data.play_control_id || null, true);
+            return;
+        }
         if (window.MediaControlManager) {
             window.MediaControlManager.setMediaState(elementId, playing);
         }
@@ -703,19 +791,26 @@ function loadPage() {
         });
         
         // Answer display elements (for showing and marking answers)
-        const questionElements = displayElements.filter(el => el.is_question);
+        const questionItems = pageQuestionItems(page);
         
-        questionElements.forEach(questionViewElement => {
+        questionItems.forEach(questionItem => {
+            const questionId = questionItem.id;
+            const parentId = questionItem.elementId;
+            const questionViewElement = displayElements.find(el => el.id === parentId) || { id: parentId };
             const answerDisplay = controlElements.find(el => 
-                el.type === 'answer_display' && el.parent_id === questionViewElement.id
+                el.type === 'answer_display' && (el.question_id || el.parent_id) === questionId
             );
             
             if (answerDisplay) {
                 // Get the actual question element from page.elements (contains question_config)
-                const questionElement = elementsDict[questionViewElement.id];
+                const parentElement = elementsDict[parentId];
+                const questionElement = Object.assign({}, parentElement || {}, {
+                    id: questionId,
+                    question_config: questionItem.config || (parentElement && parentElement.question_config) || {}
+                });
                 
                 // Get answers for this question
-                const questionAnswers = answers[questionViewElement.id] || {};
+                const questionAnswers = answers[questionId] || {};
                 
                 // Get question_type from the actual question element's question_config (from page.elements)
                 let answerType = 'text';
@@ -769,9 +864,9 @@ function loadPage() {
                 }
         
                 // Initialize answer visibility state for this question if not exists
-                if (!window.answerVisibility[questionViewElement.id]) {
+                if (!window.answerVisibility[questionId]) {
                     const allParticipantIds = Object.keys(participants || {});
-                    window.answerVisibility[questionViewElement.id] = {
+                    window.answerVisibility[questionId] = {
                         visibleParticipants: answerType === 'draw' ? new Set() : new Set(allParticipantIds),
                         controlAnswerVisible: false,
                         showOnMainImage: !!(questionElement && questionElement.question_config && questionElement.question_config.show_on_main_image),
@@ -824,6 +919,12 @@ function loadPage() {
             roomCode: window.roomCode
         });
     }
+    if (window.MediaLoadIndicator) {
+        window.MediaLoadIndicator.apply(window.mediaReadyState || {}, window.mediaLoadPercent || {});
+    }
+    if (socket && window.roomCode) {
+        socket.emit('quizmaster_request_media_load', { room_code: window.roomCode });
+    }
     restoreBonusFocus(bonusFocus);
 }
 
@@ -863,21 +964,20 @@ function updateAnswerDisplay(questionId) {
     }
     
     // Find the question element in display elements (same as loadPage does)
-    const questionViewElement = displayElements.find(el => el.id === questionId && el.is_question);
+    const questionRecord = questionRecordForId(page, questionId);
+    const questionViewElement = questionRecord
+        ? (displayElements.find(el => el.id === questionRecord.elementId) || { id: questionRecord.elementId })
+        : displayElements.find(el => el.id === questionId && el.is_question);
     
     if (!questionViewElement) {
         console.log('[Control] Question', questionId, 'not found on current page', currentPageIndex, '- checking all pages...');
         // Check all pages to see which page has this question
         for (let i = 0; i < quiz.pages.length; i++) {
             const checkPage = quiz.pages[i];
-            if (Editor && Editor.QuizStructure && Editor.QuizStructure.getViewElements) {
-                const checkDisplayElements = Editor.QuizStructure.getViewElements(checkPage, 'display');
-                const found = checkDisplayElements.find(el => el.id === questionId && el.is_question);
-                if (found) {
-                    console.log('[Control] Question', questionId, 'is on page', i, 'but current page is', currentPageIndex);
-                    console.log('[Control] Answer will be stored but display will update when you navigate to that page');
-                    return; // Don't update if question is on a different page
-                }
+            if (questionRecordForId(checkPage, questionId)) {
+                console.log('[Control] Question', questionId, 'is on page', i, 'but current page is', currentPageIndex);
+                console.log('[Control] Answer will be stored but display will update when you navigate to that page');
+                return; // Don't update if question is on a different page
             }
         }
         console.warn('[Control] Cannot update answer display: question view element not found for question', questionId);
@@ -886,7 +986,7 @@ function updateAnswerDisplay(questionId) {
     
     // Find answer display element (same logic as loadPage)
     const answerDisplay = controlElements.find(el => 
-        el.type === 'answer_display' && el.parent_id === questionViewElement.id
+        el.type === 'answer_display' && (el.question_id || el.parent_id) === questionId
     );
     
     if (!answerDisplay) {
@@ -899,7 +999,11 @@ function updateAnswerDisplay(questionId) {
     console.log('[Control] Current answers for this question:', questionAnswers);
     
     // Get the actual question element from page.elements (contains question_config) - same as loadPage
-    const questionElement = elementsDict[questionViewElement.id];
+    const parentElement = elementsDict[questionRecord ? questionRecord.elementId : questionViewElement.id];
+    const questionElement = Object.assign({}, parentElement || {}, {
+        id: questionId,
+        question_config: (questionRecord && questionRecord.question) || (parentElement && parentElement.question_config) || {}
+    });
     
     // Remove existing answer display element if it exists (to avoid duplicates)
     const existingElement = document.getElementById(answerDisplay.id);
@@ -962,9 +1066,9 @@ function updateAnswerDisplay(questionId) {
     }
     
     // Initialize answer visibility state for this question if not exists (same as loadPage)
-    if (!window.answerVisibility[questionViewElement.id]) {
+    if (!window.answerVisibility[questionId]) {
         const allParticipantIds = Object.keys(participants || {});
-        window.answerVisibility[questionViewElement.id] = {
+        window.answerVisibility[questionId] = {
             visibleParticipants: answerType === 'draw' ? new Set() : new Set(allParticipantIds),
             controlAnswerVisible: false,
             showOnMainImage: !!(questionElement && questionElement.question_config && questionElement.question_config.show_on_main_image),

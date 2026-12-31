@@ -16,6 +16,10 @@
             const currentView = getCurrentView();
             const page = currentQuiz.pages[currentPageIndex];
             const self = this;
+            const collapseSelf = {
+                getCurrentQuiz: getCurrentQuiz,
+                getCurrentPageIndex: getCurrentPageIndex
+            };
             
             if (!page) {
                 container.innerHTML = '<p>No page selected</p>';
@@ -23,9 +27,22 @@
             }
             
             const mediaTitle = document.createElement('div');
-            mediaTitle.textContent = 'Media Playback Control';
+            mediaTitle.textContent = 'Auto play controls';
             mediaTitle.style.cssText = 'font-weight: bold; font-size: 1.1rem; color: #333; margin-bottom: 0.75rem; padding-bottom: 0.5rem; border-bottom: 2px solid #ddd;';
             container.appendChild(mediaTitle);
+
+            const appendSamples = function () {
+                const samplesTitle = document.createElement('div');
+                samplesTitle.textContent = 'Samples';
+                samplesTitle.style.cssText = 'font-weight: bold; font-size: 1.1rem; color: #333; margin: 1.25rem 0 0.75rem; padding-bottom: 0.5rem; border-bottom: 2px solid #ddd;';
+                container.appendChild(samplesTitle);
+                const samplesList = document.createElement('div');
+                samplesList.id = 'music-timer-samples-list';
+                container.appendChild(samplesList);
+                if (Editor.PropertiesPanel && Editor.PropertiesPanel.renderMusicTimerSamples) {
+                    Editor.PropertiesPanel.renderMusicTimerSamples.call(Editor.PropertiesPanel, samplesList);
+                }
+            };
             
             // Get all elements that have play controls (audio/video)
             let mediaElements = [];
@@ -74,6 +91,7 @@
                 noElements.style.cssText = 'color: #666; font-style: italic; font-size: 0.9rem; padding: 0.5rem;';
                 noElements.textContent = 'No media elements on this page';
                 container.appendChild(noElements);
+                appendSamples();
                 return;
             }
             
@@ -121,14 +139,26 @@
             
             mediaElements.forEach(mediaElement => {
                 const mediaItem = document.createElement('div');
-                mediaItem.style.cssText = 'border: 1px solid #ddd; border-radius: 6px; padding: 1rem; background: #f9f9f9;';
-                
-                // Element name - use element_name if available, otherwise use generated name
-                const elementName = document.createElement('div');
+                mediaItem.style.cssText = 'border: 1px solid #ddd; border-radius: 6px; padding: 1rem; background: #f9f9f9; display: flex; flex-direction: column; gap: 0.75rem;';
+
                 const displayName = mediaElement.element_name || elementNames[mediaElement.id] || mediaElement.id;
-                elementName.textContent = displayName;
-                elementName.style.cssText = 'font-weight: 600; font-size: 1rem; margin-bottom: 0.75rem; color: #333;';
-                mediaItem.appendChild(elementName);
+                const collapse = window.Editor && Editor.PlaybackCollapse;
+                const header = collapse
+                    ? collapse.makeHeader(displayName)
+                    : document.createElement('div');
+                if (!collapse) {
+                    header.textContent = displayName;
+                    header.style.cssText = 'font-weight: 600; font-size: 1rem; color: #333;';
+                }
+                const body = document.createElement('div');
+                body.className = 'playback-collapse-body';
+                body.style.cssText = 'display: flex; flex-direction: column; gap: 0.75rem;';
+                if (collapse) {
+                    collapse.attach(collapseSelf, mediaItem, header, body, 'auto-element', mediaElement.id);
+                } else {
+                    mediaItem.appendChild(header);
+                    mediaItem.appendChild(body);
+                }
                 
                 // Start Method dropdown
                 const startMethodGroup = document.createElement('div');
@@ -163,7 +193,7 @@
                 startMethodSelect.value = savedStartMethod;
                 
                 startMethodGroup.appendChild(startMethodSelect);
-                mediaItem.appendChild(startMethodGroup);
+                body.appendChild(startMethodGroup);
                 
                 // Timer configuration container (shown when timer is selected)
                 const timerConfigContainer = document.createElement('div');
@@ -299,7 +329,7 @@
                 delayGroup.appendChild(delayInput);
                 timerConfigContainer.appendChild(delayGroup);
                 
-                mediaItem.appendChild(timerConfigContainer);
+                body.appendChild(timerConfigContainer);
                 
                 // Event handlers
                 startMethodSelect.onchange = () => {
@@ -424,6 +454,7 @@
             });
             
             container.appendChild(mediaList);
+            appendSamples();
         }
     };
     

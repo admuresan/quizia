@@ -52,6 +52,7 @@
                             </div>
                             <div class="shapes-menu" id="special-menu" style="display: none;">
                                 <div class="shape-item" data-type="counter">Counter</div>
+                                <div class="shape-item" data-type="music_timer">Music Timer</div>
                             </div>
                         </div>
                     </div>
@@ -300,8 +301,11 @@
 <script src="{{ url_for('static', filename='js/runtime-element-renderer.js') }}"></script>
 <!-- Element type definitions -->
 <script src="{{ url_for('static', filename='js/element-types.js') }}"></script>
+<script src="{{ url_for('static', filename='js/music-timer.js') }}"></script>
+<script src="{{ url_for('static', filename='js/music-timer-control.js') }}"></script>
 <!-- Editor modules -->
 <script src="{{ url_for('static', filename='js/editor/utils.js') }}"></script>
+<script src="{{ url_for('static', filename='js/question-utils.js') }}"></script>
 <script src="{{ url_for('static', filename='js/editor/quiz-structure.js') }}"></script>
 <script src="{{ url_for('static', filename='js/editor/quiz-storage.js') }}"></script>
 <script src="{{ url_for('static', filename='js/editor/page-manager.js') }}"></script>
@@ -330,7 +334,10 @@
 <script src="{{ url_for('static', filename='js/editor/properties-panel.js') }}"></script>
 <script src="{{ url_for('static', filename='js/editor/properties/page-properties.js') }}"></script>
 <script src="{{ url_for('static', filename='js/editor/properties/general-properties.js') }}"></script>
+<script src="{{ url_for('static', filename='js/editor/properties/question-properties.js') }}"></script>
 <script src="{{ url_for('static', filename='js/editor/properties/counter-properties.js') }}"></script>
+<script src="{{ url_for('static', filename='js/editor/properties/playback-collapse.js') }}"></script>
+<script src="{{ url_for('static', filename='js/editor/properties/music-timer-properties.js') }}"></script>
 <script src="{{ url_for('static', filename='js/editor/properties/visibility-properties.js') }}"></script>
 <script src="{{ url_for('static', filename='js/editor/properties/page-visibility-properties.js') }}"></script>
 <script src="{{ url_for('static', filename='js/editor/properties/media-properties.js') }}"></script>

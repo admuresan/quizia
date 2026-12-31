@@ -24,6 +24,12 @@ from app.utils.collected_answers import (
     current_page_uses_collected_options,
     question_shows_answers_anonymously,
 )
+from app.utils.question_utils import (
+    find_question_on_page,
+    question_ids_on_page,
+    questions_for_element,
+    strip_correct_answers,
+)
 import time
 import copy
 
@@ -41,6 +47,74 @@ def _is_display_socket(room_code):
     return request.sid in _display_sids.get(room_code, set())
 
 
+def _clear_media_load(room):
+    """Drop display load reports. Used when the page or quiz media changes."""
+    if not room:
+        return
+    room['media_ready'] = {}
+    room['media_percent'] = {}
+    room['media_load_by_display'] = {}
+
+
+def _clamp_percent(value, ready=False):
+    if ready:
+        return 100
+    try:
+        return max(0, min(100, int(value)))
+    except (TypeError, ValueError):
+        return 0
+
+
+def _aggregate_media_load(room_code, room):
+    """Show the slowest open display. A song is ready only when every display is ready."""
+    if not room:
+        return {}, {}
+    sids = list(_display_sids.get(room_code, set()))
+    by_display = room.get('media_load_by_display') or {}
+    element_ids = set()
+    for sid in sids:
+        element_ids.update((by_display.get(sid) or {}).keys())
+    ready_map = {}
+    percent_map = {}
+    if sids:
+        for element_id in element_ids:
+            percents = []
+            all_ready = True
+            for sid in sids:
+                state = (by_display.get(sid) or {}).get(element_id)
+                if not state:
+                    percents.append(0)
+                    all_ready = False
+                    continue
+                ready = bool(state.get('ready'))
+                percents.append(_clamp_percent(state.get('percent'), ready))
+                if not ready:
+                    all_ready = False
+            percent_map[element_id] = min(percents) if percents else 0
+            ready_map[element_id] = bool(all_ready and percent_map[element_id] >= 100)
+    room['media_ready'] = ready_map
+    room['media_percent'] = percent_map
+    return ready_map, percent_map
+
+
+def _publish_media_load(room_code, room, element_id=None):
+    ready_map, percent_map = _aggregate_media_load(room_code, room)
+    page_index = room.get('current_page', 0) if room else 0
+    if element_id:
+        emit('media_load_state', {
+            'element_id': element_id,
+            'ready': bool(ready_map.get(element_id)),
+            'percent': percent_map.get(element_id, 0),
+            'page_index': page_index
+        }, room=f'control_{room_code}')
+        return
+    emit('media_load_snapshot', {
+        'media_ready': ready_map,
+        'media_percent': percent_map,
+        'page_index': page_index
+    }, room=f'control_{room_code}')
+
+
 def _sanitize_quiz_for_participant(quiz):
     """Participants need question prompts and options, not the stored correct answers."""
     if not quiz:
@@ -48,10 +122,7 @@ def _sanitize_quiz_for_participant(quiz):
     sanitized = copy.deepcopy(quiz)
     for page in sanitized.get('pages', []):
         for element in (page.get('elements') or {}).values():
-            question_config = element.get('question_config')
-            if isinstance(question_config, dict):
-                question_config.pop('question_correct_answer', None)
-            element.pop('question_correct_answer', None)
+            strip_correct_answers(element)
     return sanitized
 
 
@@ -60,10 +131,7 @@ def _sanitize_page_for_participant(page):
         return page
     sanitized = copy.deepcopy(page)
     for element in (sanitized.get('elements') or {}).values():
-        question_config = element.get('question_config')
-        if isinstance(question_config, dict):
-            question_config.pop('question_correct_answer', None)
-        element.pop('question_correct_answer', None)
+        strip_correct_answers(element)
     return sanitized
 
 def check_quizmaster_access(room_code, emit_error=True):
@@ -228,15 +296,22 @@ def _broadcast_collected_option_refresh(room_code, room, version):
     }, room=f'control_{room_code}')
 
 
+def _current_page_elements_for_room(room):
+    """Return the current page's elements. IDs can repeat on other pages."""
+    pages = (room.get('quiz') or {}).get('pages', [])
+    idx = room.get('current_page', 0)
+    if idx < 0 or idx >= len(pages):
+        return {}
+    return pages[idx].get('elements') or {}
+
+
 def _question_on_current_page(room, question_id):
     quiz = room.get('quiz', {})
     pages = quiz.get('pages', [])
     idx = room.get('current_page', 0)
     if idx >= len(pages):
         return False
-    elements = pages[idx].get('elements') or {}
-    element = elements.get(question_id)
-    return bool(element and element.get('is_question'))
+    return bool(find_question_on_page(pages[idx], question_id))
 
 
 def _question_accepts_answers(room, question_id):
@@ -244,7 +319,10 @@ def _question_accepts_answers(room, question_id):
         return False
     pages = (room.get('quiz') or {}).get('pages', [])
     idx = room.get('current_page', 0)
-    element = ((pages[idx].get('elements') or {}).get(question_id) or {})
+    record = find_question_on_page(pages[idx], question_id)
+    if not record:
+        return False
+    element = record[0] or {}
     return element.get('appearance_visible') is not False
 
 @socketio.on('connect')
@@ -256,10 +334,21 @@ def handle_connect():
 def handle_disconnect():
     """Handle client disconnection."""
     sid = request.sid
+    left_display_rooms = []
     for room_code, sids in list(_display_sids.items()):
-        sids.discard(sid)
+        if sid in sids:
+            sids.discard(sid)
+            left_display_rooms.append(room_code)
         if not sids:
             _display_sids.pop(room_code, None)
+    for room_code in left_display_rooms:
+        room = get_room(room_code)
+        if not room:
+            continue
+        by_display = room.get('media_load_by_display') or {}
+        by_display.pop(sid, None)
+        room['media_load_by_display'] = by_display
+        _publish_media_load(room_code, room)
 
     from app.utils.room_manager import rooms, rooms_lock
     disconnected_room = None
@@ -396,6 +485,8 @@ def handle_quizmaster_join_control(data):
         'answers': room.get('answers', {}),  # Send all submitted answers
         'version': room.get('version', 0),
         'answer_overlay': _answer_overlay_for_control(room),
+        'media_ready': room.get('media_ready') or {},
+        'media_percent': room.get('media_percent') or {},
     })
 
 @socketio.on('quizmaster_rerender_quiz')
@@ -441,6 +532,7 @@ def handle_quizmaster_rerender_quiz(data):
     
     # Update room's quiz data
     room['quiz'] = updated_quiz
+    _clear_media_load(room)
     # Update quiz_name in case it changed
     room['quiz_name'] = updated_quiz.get('name', 'Unknown Quiz')
     _refresh_collected_options(room)
@@ -463,7 +555,7 @@ def handle_quizmaster_rerender_quiz(data):
                     element_data['appearance_visible'] = True  # on_load starts visible
                 
                 # Reset media playing state to False when rerendering
-                is_media = (element_data.get('type') in ['audio', 'video', 'counter'] or 
+                is_media = (element_data.get('type') in ['audio', 'video', 'counter', 'music_timer'] or 
                            element_data.get('media_type') in ['audio', 'video'])
                 if is_media:
                     element_data['media_playing'] = False
@@ -482,9 +574,8 @@ def handle_quizmaster_rerender_quiz(data):
     room['stopwatch_started'] = {}
     valid_question_ids = set()
     for page in pages:
-        for element_id, element_data in (page.get('elements') or {}).items():
-            if element_data.get('is_question'):
-                valid_question_ids.add(element_id)
+        for question_id in question_ids_on_page(page):
+            valid_question_ids.add(question_id)
     room['answers'] = {
         question_id: answers
         for question_id, answers in (room.get('answers') or {}).items()
@@ -717,6 +808,9 @@ def handle_display_join(data):
     join_room(f'display_{room_code}')
     if not data.get('snapshot'):
         _register_display_socket(room_code)
+        by_display = room.setdefault('media_load_by_display', {})
+        by_display[request.sid] = {}
+        _publish_media_load(room_code, room)
     
     # Get current page data
     _refresh_collected_options(room)
@@ -810,6 +904,7 @@ def handle_navigate(data):
 
     room['answer_overlay'] = {}
     room['stopwatch_started'] = {}
+    _clear_media_load(room)
     room['current_page'] = new_index
     room['page_start_time'] = time.time()
     if 'question_start_times' not in room:
@@ -819,9 +914,11 @@ def handle_navigate(data):
     if current_page_for_reset and current_page_for_reset.get('elements'):
         existing_answers = room.get('answers', {})
         for element_id, element_data in current_page_for_reset['elements'].items():
-            if element_data.get('is_question') and element_id not in existing_answers:
-                room['question_start_times'].pop(element_id, None)
-            if element_data.get('type') in ['audio', 'video', 'counter'] or element_data.get('media_type') in ['audio', 'video']:
+            if element_data.get('is_question'):
+                for question_id in [item[0] for item in questions_for_element(element_data, element_id)]:
+                    if question_id not in existing_answers:
+                        room['question_start_times'].pop(question_id, None)
+            if element_data.get('type') in ['audio', 'video', 'counter', 'music_timer'] or element_data.get('media_type') in ['audio', 'video']:
                 element_data['media_playing'] = False
     room['last_activity'] = time.time()
     _refresh_collected_options(room)
@@ -1098,14 +1195,16 @@ def handle_control_element(data):
     # This ensures immediate response for play/pause actions
     emit('element_control', {
         'element_id': element_id,
-        'action': action
+        'action': action,
+        'play_control_id': data.get('play_control_id')
     }, room=f'display_{room_code}')
     
     # Also broadcast to control room so media controls update
     if action in ['play', 'pause']:
         emit('element_media_control', {
             'element_id': element_id,
-            'playing': action == 'play'
+            'playing': action == 'play',
+            'play_control_id': data.get('play_control_id')
         }, room=f'control_{room_code}')
     
     # Update media playing state AFTER broadcasting (non-blocking for user experience)
@@ -1113,18 +1212,16 @@ def handle_control_element(data):
     if action in ['play', 'pause']:
         room = get_room(room_code)
         if room:
-            for page in room['quiz']['pages']:
-                elements = page.get('elements', {})
-                if element_id in elements:
-                    element = elements[element_id]
-                    # Check if this is a media element or counter
-                    is_media = (element.get('type') in ['audio', 'video', 'counter'] or 
-                               element.get('media_type') in ['audio', 'video'])
-                    if is_media:
-                        element['media_playing'] = (action == 'play')
-                        # Save room state after broadcast (non-blocking)
-                        save_room_state_now(room_code)  # Persist the change
-                    break
+            elements = _current_page_elements_for_room(room)
+            if element_id in elements:
+                element = elements[element_id]
+                # Check if this is a media element or counter
+                is_media = (element.get('type') in ['audio', 'video', 'counter', 'music_timer'] or 
+                           element.get('media_type') in ['audio', 'video'])
+                if is_media:
+                    element['media_playing'] = (action == 'play')
+                    # Save room state after broadcast (non-blocking)
+                    save_room_state_now(room_code)  # Persist the change
     
     # Clear TV display render cache if showing/hiding elements
     if action in ['show', 'hide']:
@@ -1133,6 +1230,54 @@ def handle_control_element(data):
             clear_cache(room_code)
         except Exception as e:
             print(f"Warning: Failed to clear TV display cache: {e}")
+
+@socketio.on('media_load_state')
+def handle_media_load_state(data):
+    """Display reports whether a media element is fully loaded and playable."""
+    data = data or {}
+    room_code = data.get('room_code')
+    element_id = data.get('element_id')
+    if not room_code or not element_id:
+        return
+    if not _is_display_socket(room_code):
+        return
+    room = get_room(room_code)
+    if not room:
+        return
+    page_index = data.get('page_index')
+    if page_index is not None and int(page_index) != int(room.get('current_page', 0) or 0):
+        return
+    elements = _current_page_elements_for_room(room)
+    if element_id not in elements:
+        return
+    ready = bool(data.get('ready'))
+    percent = _clamp_percent(data.get('percent'), ready)
+    by_display = room.setdefault('media_load_by_display', {})
+    display_state = by_display.setdefault(request.sid, {})
+    display_state[element_id] = {
+        'ready': ready,
+        'percent': percent
+    }
+    _publish_media_load(room_code, room, element_id)
+
+
+@socketio.on('quizmaster_request_media_load')
+def handle_request_media_load(data):
+    """Control asks for the current display media load state."""
+    data = data or {}
+    room_code = data.get('room_code')
+    if not room_code or not check_quizmaster_access(room_code):
+        return
+    room = get_room(room_code)
+    if not room:
+        return
+    ready_map, percent_map = _aggregate_media_load(room_code, room)
+    emit('media_load_snapshot', {
+        'media_ready': ready_map,
+        'media_percent': percent_map,
+        'page_index': room.get('current_page', 0)
+    })
+
 
 @socketio.on('media_started')
 def handle_media_started(data):
@@ -1147,16 +1292,14 @@ def handle_media_started(data):
     room = get_room(room_code)
     if not room:
         return
-    for page in room['quiz']['pages']:
-        elements = page.get('elements', {})
-        if element_id in elements:
-            element = elements[element_id]
-            is_media = (element.get('type') in ['audio', 'video', 'counter'] or
-                       element.get('media_type') in ['audio', 'video'])
-            if is_media:
-                element['media_playing'] = True
-                save_room_state_now(room_code)
-            break
+    elements = _current_page_elements_for_room(room)
+    if element_id in elements:
+        element = elements[element_id]
+        is_media = (element.get('type') in ['audio', 'video', 'counter', 'music_timer'] or
+                   element.get('media_type') in ['audio', 'video'])
+        if is_media:
+            element['media_playing'] = True
+            save_room_state_now(room_code)
     emit('element_media_control', {
         'element_id': element_id,
         'playing': True
@@ -1183,18 +1326,16 @@ def handle_media_finished(data):
     # Update media playing state in room data
     room = get_room(room_code)
     if room:
-        for page in room['quiz']['pages']:
-            elements = page.get('elements', {})
-            if element_id in elements:
-                element = elements[element_id]
-                # Check if this is a media element or counter
-                is_media = (element.get('type') in ['audio', 'video', 'counter'] or 
-                           element.get('media_type') in ['audio', 'video'])
-                if is_media:
-                    element['media_playing'] = False
-                    # Save room state after broadcast (non-blocking)
-                    save_room_state_now(room_code)  # Persist the change
-                break
+        elements = _current_page_elements_for_room(room)
+        if element_id in elements:
+            element = elements[element_id]
+            # Check if this is a media element or counter
+            is_media = (element.get('type') in ['audio', 'video', 'counter', 'music_timer'] or 
+                       element.get('media_type') in ['audio', 'video'])
+            if is_media:
+                element['media_playing'] = False
+                # Save room state after broadcast (non-blocking)
+                save_room_state_now(room_code)  # Persist the change
 
 @socketio.on('quizmaster_control_element_appearance')
 def handle_control_element_appearance(data):
@@ -1212,41 +1353,39 @@ def handle_control_element_appearance(data):
     if not check_quizmaster_access(room_code):
         return
     
-    # Update the element's visibility state in the room data
+    # Write visibility on the current page only. The same element id can exist
+    # on an earlier copied page, and updating that first match leaves the live
+    # page unchanged so the next snapshot redraw puts the old state back.
     room = get_room(room_code)
-    if room:
-        for page in room['quiz']['pages']:
-            elements = page.get('elements', {})
-            # Elements is a dict with element IDs as keys
-            if element_id in elements:
-                element = elements[element_id]
-                element['appearance_visible'] = visible
-                # If it's a question, also update its answer_input's visibility
-                if element.get('is_question'):
-                    for child_id, child_element in elements.items():
-                        if child_element.get('parent_id') == element_id and child_element.get('type') == 'answer_input':
-                            child_element['appearance_visible'] = visible
-                break
-        _persist_and_bump(room_code)
+    if not room:
+        return
+    elements = _current_page_elements_for_room(room)
+    if element_id not in elements:
+        return
+    visible = bool(visible)
+    element = elements[element_id]
+    element['appearance_visible'] = visible
+    # If it's a question, also update its answer_input's visibility
+    if element.get('is_question'):
+        for child_id, child_element in elements.items():
+            if child_element.get('parent_id') == element_id and child_element.get('type') == 'answer_input':
+                child_element['appearance_visible'] = visible
+    version = _persist_and_bump(room_code)
     
-    # Broadcast to display
-    emit('element_appearance_control', {
+    payload = {
         'element_id': element_id,
-        'visible': visible
-    }, room=f'display_{room_code}')
+        'visible': visible,
+        'version': version
+    }
+    # Broadcast to display
+    emit('element_appearance_control', payload, room=f'display_{room_code}')
     
     # Also broadcast to control room so toggles update
-    emit('element_appearance_control', {
-        'element_id': element_id,
-        'visible': visible
-    }, room=f'control_{room_code}')
+    emit('element_appearance_control', payload, room=f'control_{room_code}')
     
     # Broadcast to participant room so answer elements can be hidden/shown
     # When a question element is hidden on display, its answer should be hidden on participant page
-    emit('element_appearance_control', {
-        'element_id': element_id,
-        'visible': visible
-    }, room=f'participant_{room_code}')
+    emit('element_appearance_control', payload, room=f'participant_{room_code}')
 
 @socketio.on('element_appearance_changed')
 def handle_element_appearance_changed(data):

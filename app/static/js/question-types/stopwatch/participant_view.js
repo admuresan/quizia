@@ -9,7 +9,7 @@ QuestionTypes.Stopwatch.ParticipantView = (function() {
     const Common = QuestionTypes.Common;
     
     function render(container, element, options) {
-        const questionId = element.parent_id;
+        const questionId = element.question_id || element.parent_id;
         const questionTitle = options.questionTitle || '';
         const submittedAnswer = options.submittedAnswer || null;
         const submitAnswerCallback = options.submitAnswerCallback || null;

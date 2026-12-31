@@ -1,14 +1,21 @@
 """Runtime helpers for collected text answers and sourced multiple-choice options."""
 
+from app.utils.question_utils import (
+    find_question_record,
+    questions_for_element,
+    write_question_config,
+)
+
 
 def find_question(quiz, question_id):
-    if not quiz or not question_id:
+    record = find_question_record(quiz, question_id)
+    if not record:
         return None
-    for page in quiz.get('pages') or []:
-        element = (page.get('elements') or {}).get(question_id)
-        if element:
-            return element
-    return None
+    element, _element_id, config, found_id = record
+    view = dict(element)
+    view['id'] = found_id
+    view['question_config'] = config
+    return view
 
 
 def question_config(element):
@@ -55,21 +62,21 @@ def apply_collected_question_options(room):
     changed = False
 
     for page in quiz.get('pages') or []:
-        for question_id, element in (page.get('elements') or {}).items():
+        for element_id, element in (page.get('elements') or {}).items():
             if not element or not element.get('is_question'):
                 continue
-            config = question_config(element)
-            source_id = config.get('options_from_question_id')
-            if not source_id:
-                continue
-            # Keep the option list stable once voting has started.
-            if answers.get(question_id):
-                continue
-            options = collect_text_answers(room, source_id)
-            if config.get('options') != options:
-                config['options'] = options
-                element['question_config'] = config
-                changed = True
+            for question_id, config in questions_for_element(element, element_id):
+                source_id = config.get('options_from_question_id')
+                if not source_id:
+                    continue
+                # Keep the option list stable once voting has started.
+                if answers.get(question_id):
+                    continue
+                options = collect_text_answers(room, source_id)
+                if config.get('options') != options:
+                    config['options'] = options
+                    write_question_config(element, element_id, question_id, config)
+                    changed = True
     return changed
 
 
@@ -79,7 +86,8 @@ def current_page_uses_collected_options(room):
     index = (room or {}).get('current_page', 0)
     if index < 0 or index >= len(pages):
         return False
-    for element in (pages[index].get('elements') or {}).values():
-        if question_config(element).get('options_from_question_id'):
-            return True
+    for element_id, element in (pages[index].get('elements') or {}).items():
+        for _question_id, config in questions_for_element(element, element_id):
+            if config.get('options_from_question_id'):
+                return True
     return False

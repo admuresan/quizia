@@ -244,10 +244,48 @@
             if (!list) return;
             
             list.innerHTML = '';
-            
-            // Shared drag state
-            let draggedIndex = null;
-            let draggedElement = null;
+
+            // Drag state lives on the list so a re-render can cancel a stale dragend.
+            list._pageDrag = {
+                draggedIndex: null,
+                draggedElement: null,
+                committed: false
+            };
+
+            const commitPageDrag = () => {
+                const state = list._pageDrag;
+                if (!state || state.committed || state.draggedIndex === null || !state.draggedElement) {
+                    return false;
+                }
+                const items = Array.from(list.querySelectorAll('.page-item'));
+                const newIndex = items.indexOf(state.draggedElement);
+                if (newIndex === -1 || newIndex === state.draggedIndex) {
+                    return false;
+                }
+                // Mark committed before the move callback, which re-renders this list.
+                state.committed = true;
+                if (callbacks && callbacks.onMovePage) {
+                    callbacks.onMovePage(state.draggedIndex, newIndex);
+                }
+                return true;
+            };
+
+            if (!list._pageDropBound) {
+                list._pageDropBound = true;
+                list.addEventListener('dragover', (e) => {
+                    e.preventDefault();
+                    if (e.dataTransfer) {
+                        e.dataTransfer.dropEffect = 'move';
+                    }
+                });
+                list.addEventListener('drop', (e) => {
+                    e.preventDefault();
+                    if (typeof list._commitPageDrag === 'function') {
+                        list._commitPageDrag();
+                    }
+                });
+            }
+            list._commitPageDrag = commitPageDrag;
             
             // Helper function to determine drop position
             function getDragAfterElement(container, y) {
@@ -285,15 +323,17 @@
                         return;
                     }
                     
-                    draggedElement = item;
-                    draggedIndex = index;
+                    list._pageDrag.draggedElement = item;
+                    list._pageDrag.draggedIndex = index;
+                    list._pageDrag.committed = false;
                     item.classList.add('dragging');
                     item.style.opacity = '0.5';
                     e.dataTransfer.effectAllowed = 'move';
                     e.dataTransfer.setData('text/plain', index.toString());
                 });
                 
-                // Drag end
+                // Drag end. Drop often lands on the dragged row after dragover
+                // has already moved it, so commit the visible order here too.
                 item.addEventListener('dragend', (e) => {
                     item.classList.remove('dragging');
                     item.style.opacity = '1';
@@ -301,8 +341,11 @@
                     list.querySelectorAll('.page-item').forEach(pageItem => {
                         pageItem.classList.remove('drag-over');
                     });
-                    draggedElement = null;
-                    draggedIndex = null;
+                    commitPageDrag();
+                    if (list._pageDrag) {
+                        list._pageDrag.draggedElement = null;
+                        list._pageDrag.draggedIndex = null;
+                    }
                 });
                 
                 // Drag over
@@ -310,6 +353,7 @@
                     e.preventDefault();
                     e.dataTransfer.dropEffect = 'move';
                     
+                    const draggedElement = list._pageDrag && list._pageDrag.draggedElement;
                     if (draggedElement && draggedElement !== item) {
                         const afterElement = getDragAfterElement(list, e.clientY);
                         
@@ -332,21 +376,11 @@
                 // Drop
                 item.addEventListener('drop', (e) => {
                     e.preventDefault();
+                    e.stopPropagation();
                     item.classList.remove('drag-over');
-                    
-                    if (draggedIndex !== null && draggedIndex !== index) {
-                        // Find the new index after drop
-                        const items = Array.from(list.querySelectorAll('.page-item'));
-                        const newIndex = items.indexOf(draggedElement);
-                        
-                        if (newIndex !== -1 && newIndex !== draggedIndex) {
-                            // Trigger page move callback (which will handle reordering, rendering and saving)
-                            // Don't reorder here - let onMovePage handle it to avoid double-reordering
-                            if (callbacks && callbacks.onMovePage) {
-                                callbacks.onMovePage(draggedIndex, newIndex);
-                            }
-                        }
-                    }
+                    // The drop target's original index is not reliable: dragover
+                    // moves the dragged row under the cursor before drop fires.
+                    commitPageDrag();
                 });
                 
                 // Click handler for page item - select page when clicking anywhere on it
@@ -394,6 +428,13 @@
                         return;
                     }
                     
+                    // A click can arrive before dragend. Save the visible order first
+                    // so selecting a page cannot redraw the previous order.
+                    const committed = commitPageDrag();
+                    if (committed || !item.isConnected) {
+                        return;
+                    }
+
                     // Select this page
                     if (index !== currentPageIndex && callbacks && callbacks.onPageSelected) {
                         callbacks.onPageSelected(index);
@@ -518,6 +559,10 @@
                 pageNameContainer.addEventListener('click', (e) => {
                     if (!isEditing && (e.target === pageNameContainer || e.target === pageNameInput)) {
                         e.stopPropagation();
+                        const committed = commitPageDrag();
+                        if (committed || !item.isConnected) {
+                            return;
+                        }
                         if (callbacks && callbacks.onPageSelected) {
                             callbacks.onPageSelected(index);
                         }

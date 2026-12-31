@@ -47,6 +47,9 @@
         'counter': {
             playable: true
         },
+        'music_timer': {
+            playable: true
+        },
         'audio_control': {
             playable: false
         },

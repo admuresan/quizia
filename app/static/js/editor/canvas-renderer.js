@@ -17,9 +17,10 @@
             this.renderProperties = renderProperties;
         },
         
-        renderCanvas: function() {
+        renderCanvas: function(options) {
             const displayableArea = document.getElementById('displayable-area');
             if (!displayableArea) return;
+            const skipProperties = !!(options && options.skipProperties);
 
             // Write the canvas that is currently on screen back into that page/view
             // before anything rebuilds from JSON. View and page switches change the
@@ -87,7 +88,7 @@
             // Show placeholders for status and results pages
             if (page.page_type === 'status_page' && currentView === 'display') {
                 this.renderStatusPagePlaceholder(displayableArea);
-                this.renderProperties();
+                if (!skipProperties) this.renderProperties();
                 this._renderedPageIndex = currentPageIndex;
                 this._renderedView = currentView;
                 return;
@@ -95,7 +96,7 @@
             
             if (page.page_type === 'result_page' && currentView === 'display') {
                 this.renderResultsPagePlaceholder(displayableArea);
-                this.renderProperties();
+                if (!skipProperties) this.renderProperties();
                 this._renderedPageIndex = currentPageIndex;
                 this._renderedView = currentView;
                 return;
@@ -178,7 +179,7 @@
                     
                     // Check if this is an element type that should have context menu
                     const isAnswerDisplay = element.type === 'answer_display';
-                    const isAudioControl = element.type === 'audio_control';
+                    const isAudioControl = element.type === 'audio_control' || element.type === 'music_timer_control';
                     const isAppearanceControl = element.type === 'appearance_control';
                     const isMainElement = !element.parent_id && 
                         element.type !== 'answer_input' && element.type !== 'answer_display' && element.type !== 'audio_control';
@@ -261,7 +262,7 @@
             }
             
             // Render properties
-            this.renderProperties();
+            if (!skipProperties) this.renderProperties();
             this._renderedPageIndex = currentPageIndex;
             this._renderedView = currentView;
         },
@@ -362,7 +363,7 @@
             const page = this.getCurrentQuiz().pages[this.getCurrentPageIndex()];
             if (Editor.QuizStructure && Editor.QuizStructure.getViewElements) {
                 const participantElements = Editor.QuizStructure.getViewElements(page, 'participant');
-                answerInput = participantElements.find(el => el.type === 'answer_input' && el.parent_id === question.id);
+                answerInput = participantElements.find(el => el.type === 'answer_input' && (el.question_id || el.parent_id) === question.id);
             } else {
                 // Should always use new format
                 console.error('Editor.QuizStructure.getViewElements not available');
@@ -773,9 +774,10 @@
             this.renderProperties = renderProperties;
         },
         
-        renderCanvas: function() {
+        renderCanvas: function(options) {
             const displayableArea = document.getElementById('displayable-area');
             if (!displayableArea) return;
+            const skipProperties = !!(options && options.skipProperties);
 
             // Write the canvas that is currently on screen back into that page/view
             // before anything rebuilds from JSON. View and page switches change the
@@ -843,7 +845,7 @@
             // Show placeholders for status and results pages
             if (page.page_type === 'status_page' && currentView === 'display') {
                 this.renderStatusPagePlaceholder(displayableArea);
-                this.renderProperties();
+                if (!skipProperties) this.renderProperties();
                 this._renderedPageIndex = currentPageIndex;
                 this._renderedView = currentView;
                 return;
@@ -851,7 +853,7 @@
             
             if (page.page_type === 'result_page' && currentView === 'display') {
                 this.renderResultsPagePlaceholder(displayableArea);
-                this.renderProperties();
+                if (!skipProperties) this.renderProperties();
                 this._renderedPageIndex = currentPageIndex;
                 this._renderedView = currentView;
                 return;
@@ -934,7 +936,7 @@
                     
                     // Check if this is an element type that should have context menu
                     const isAnswerDisplay = element.type === 'answer_display';
-                    const isAudioControl = element.type === 'audio_control';
+                    const isAudioControl = element.type === 'audio_control' || element.type === 'music_timer_control';
                     const isAppearanceControl = element.type === 'appearance_control';
                     const isMainElement = !element.parent_id && 
                         element.type !== 'answer_input' && element.type !== 'answer_display' && element.type !== 'audio_control';
@@ -1017,7 +1019,7 @@
             }
             
             // Render properties
-            this.renderProperties();
+            if (!skipProperties) this.renderProperties();
             this._renderedPageIndex = currentPageIndex;
             this._renderedView = currentView;
         },
@@ -1118,7 +1120,7 @@
             const page = this.getCurrentQuiz().pages[this.getCurrentPageIndex()];
             if (Editor.QuizStructure && Editor.QuizStructure.getViewElements) {
                 const participantElements = Editor.QuizStructure.getViewElements(page, 'participant');
-                answerInput = participantElements.find(el => el.type === 'answer_input' && el.parent_id === question.id);
+                answerInput = participantElements.find(el => el.type === 'answer_input' && (el.question_id || el.parent_id) === question.id);
             } else {
                 // Should always use new format
                 console.error('Editor.QuizStructure.getViewElements not available');

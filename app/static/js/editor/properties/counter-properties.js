@@ -37,23 +37,35 @@
         
         const self = this;
         
-        // Ensure properties object exists
-        if (!selectedElement.properties) {
-            selectedElement.properties = {
-                shape: 'rectangle',
-                text_color: '#000000',
-                text_size: 24,
-                background_color: '#ffffff',
-                border_color: '#000000',
-                value: 10,
-                count_up: true,
-                increment: 1,
-                prefix: '',
-                suffix: ''
-            };
-        }
-        
-        const props = selectedElement.properties;
+        // View elements flatten saved counter settings onto the element. Rebuild
+        // the properties object from those saved values so the pane does not
+        // fall back to defaults and later overwrite the quiz.
+        const nested = selectedElement.properties || {};
+        const props = {
+            shape: nested.shape || selectedElement.shape || 'rectangle',
+            text_color: nested.text_color || selectedElement.text_color || '#000000',
+            text_size: nested.text_size || selectedElement.text_size || 24,
+            background_color: nested.background_color || selectedElement.background_color || '#ffffff',
+            border_color: nested.border_color || selectedElement.border_color || '#000000',
+            value: nested.value || selectedElement.value || 10,
+            count_up: nested.count_up !== undefined ? nested.count_up : (selectedElement.count_up !== undefined ? selectedElement.count_up : true),
+            increment: nested.increment || selectedElement.increment || 1,
+            prefix: nested.prefix !== undefined ? nested.prefix : (selectedElement.prefix || ''),
+            suffix: nested.suffix !== undefined ? nested.suffix : (selectedElement.suffix || '')
+        };
+        selectedElement.properties = props;
+
+        const commitCounterProps = () => {
+            selectedElement.properties = props;
+            Object.keys(props).forEach(key => {
+                selectedElement[key] = props[key];
+            });
+            if (self.updateElementPropertiesInQuiz) {
+                self.updateElementPropertiesInQuiz(selectedElement);
+            }
+            self.renderCanvas();
+            self.autosaveQuiz();
+        };
         
         // Counter Properties Header
         const counterGroup = document.createElement('div');
@@ -79,11 +91,7 @@
         shapeSelect.value = props.shape || 'rectangle';
         shapeSelect.onchange = () => {
             props.shape = shapeSelect.value;
-            if (self.updateElementPropertiesInQuiz) {
-                self.updateElementPropertiesInQuiz(selectedElement);
-            }
-            self.renderCanvas();
-            self.autosaveQuiz();
+            commitCounterProps();
         };
         shapeGroup.appendChild(shapeLabel);
         shapeGroup.appendChild(shapeSelect);
@@ -101,11 +109,7 @@
             props.text_color || '#000000',
             (rgbaColor) => {
                 props.text_color = rgbaColor;
-                if (self.updateElementPropertiesInQuiz) {
-                    self.updateElementPropertiesInQuiz(selectedElement);
-                }
-                self.renderCanvas();
-                self.autosaveQuiz();
+                commitCounterProps();
             },
             () => self.getCurrentQuiz ? self.getCurrentQuiz() : null
         ) : document.createElement('button');
@@ -128,11 +132,7 @@
             const val = parseFloat(textSizeInput.value);
             if (val > 0) {
                 props.text_size = val;
-                if (self.updateElementPropertiesInQuiz) {
-                    self.updateElementPropertiesInQuiz(selectedElement);
-                }
-                self.renderCanvas();
-                self.autosaveQuiz();
+                commitCounterProps();
             }
         };
         textSizeGroup.appendChild(textSizeLabel);
@@ -151,11 +151,7 @@
             props.background_color || '#ffffff',
             (rgbaColor) => {
                 props.background_color = rgbaColor;
-                if (self.updateElementPropertiesInQuiz) {
-                    self.updateElementPropertiesInQuiz(selectedElement);
-                }
-                self.renderCanvas();
-                self.autosaveQuiz();
+                commitCounterProps();
             },
             () => self.getCurrentQuiz ? self.getCurrentQuiz() : null
         ) : document.createElement('button');
@@ -174,11 +170,7 @@
             props.border_color || '#000000',
             (rgbaColor) => {
                 props.border_color = rgbaColor;
-                if (self.updateElementPropertiesInQuiz) {
-                    self.updateElementPropertiesInQuiz(selectedElement);
-                }
-                self.renderCanvas();
-                self.autosaveQuiz();
+                commitCounterProps();
             },
             () => self.getCurrentQuiz ? self.getCurrentQuiz() : null
         ) : document.createElement('button');
@@ -201,11 +193,7 @@
             const val = parseFloat(valueInput.value);
             if (val > 0) {
                 props.value = val;
-                if (self.updateElementPropertiesInQuiz) {
-                    self.updateElementPropertiesInQuiz(selectedElement);
-                }
-                self.renderCanvas();
-                self.autosaveQuiz();
+                commitCounterProps();
             } else {
                 valueInput.value = props.value || 10;
             }
@@ -229,11 +217,7 @@
         directionToggle.style.cssText = 'width: 40px; height: 20px; cursor: pointer;';
         directionToggle.onchange = () => {
             props.count_up = directionToggle.checked;
-            if (self.updateElementPropertiesInQuiz) {
-                self.updateElementPropertiesInQuiz(selectedElement);
-            }
-            self.renderCanvas();
-            self.autosaveQuiz();
+            commitCounterProps();
         };
         
         const directionText = document.createElement('span');
@@ -242,11 +226,7 @@
         directionToggle.onchange = () => {
             props.count_up = directionToggle.checked;
             directionText.textContent = directionToggle.checked ? 'Count Up' : 'Count Down';
-            if (self.updateElementPropertiesInQuiz) {
-                self.updateElementPropertiesInQuiz(selectedElement);
-            }
-            self.renderCanvas();
-            self.autosaveQuiz();
+            commitCounterProps();
         };
         
         directionContainer.appendChild(directionToggle);
@@ -271,11 +251,7 @@
             const val = parseFloat(incrementInput.value);
             if (val > 0) {
                 props.increment = val;
-                if (self.updateElementPropertiesInQuiz) {
-                    self.updateElementPropertiesInQuiz(selectedElement);
-                }
-                self.renderCanvas();
-                self.autosaveQuiz();
+                commitCounterProps();
             } else {
                 incrementInput.value = props.increment || 1;
             }
@@ -296,11 +272,7 @@
         prefixInput.style.cssText = 'width: 100%; padding: 0.5rem; border: 1px solid #ddd; border-radius: 4px;';
         prefixInput.onchange = () => {
             props.prefix = prefixInput.value;
-            if (self.updateElementPropertiesInQuiz) {
-                self.updateElementPropertiesInQuiz(selectedElement);
-            }
-            self.renderCanvas();
-            self.autosaveQuiz();
+            commitCounterProps();
         };
         prefixGroup.appendChild(prefixLabel);
         prefixGroup.appendChild(prefixInput);
@@ -318,11 +290,7 @@
         suffixInput.style.cssText = 'width: 100%; padding: 0.5rem; border: 1px solid #ddd; border-radius: 4px;';
         suffixInput.onchange = () => {
             props.suffix = suffixInput.value;
-            if (self.updateElementPropertiesInQuiz) {
-                self.updateElementPropertiesInQuiz(selectedElement);
-            }
-            self.renderCanvas();
-            self.autosaveQuiz();
+            commitCounterProps();
         };
         suffixGroup.appendChild(suffixLabel);
         suffixGroup.appendChild(suffixInput);

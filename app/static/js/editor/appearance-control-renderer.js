@@ -131,7 +131,7 @@
                 controlItem.dataset.elementId = displayElement.id;
                 
                 // Play/Pause button for playable elements (in its own column on the left)
-                if (isPlayableElement) {
+                if (isPlayableElement && displayElement.type !== 'music_timer') {
                     const playPauseContainer = document.createElement('div');
                     playPauseContainer.style.cssText = 'display: flex; align-items: center; justify-content: center; min-width: 50px; flex-shrink: 0;';
                     
@@ -407,6 +407,16 @@
                 }
                 
                 controlItem.appendChild(toggleContainer);
+                const mediaType = displayElement.type || displayElement.media_type;
+                const showLoadState = isRuntime && window.MediaLoadIndicator &&
+                    (mediaType === 'audio' || mediaType === 'video' || mediaType === 'music_timer' ||
+                     displayElement.media_type === 'audio' || displayElement.media_type === 'video');
+                if (showLoadState) {
+                    controlItem.appendChild(window.MediaLoadIndicator.create(displayElement.id));
+                }
+                if (displayElement.type === 'music_timer' && window.MusicTimerControl) {
+                    window.MusicTimerControl.appendAppearanceLines(controlItem, displayElement, isRuntime);
+                }
                 controlsList.appendChild(controlItem);
             });
             

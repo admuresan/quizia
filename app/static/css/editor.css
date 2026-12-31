@@ -644,10 +644,32 @@
     flex-shrink: 0; /* Prevent properties panel from shrinking */
     background: white;
     padding: 1rem;
-    overflow-y: auto;
+    overflow: hidden;
     border-left: 1px solid #ddd;
     position: relative;
     z-index: 10; /* Ensure properties panel is above canvas content */
+    display: flex;
+    flex-direction: column;
+    min-height: 0;
+    height: 100%;
+}
+
+#properties-panel {
+    flex: 1;
+    min-height: 0;
+    display: flex;
+    flex-direction: column;
+}
+
+.properties-tabs {
+    flex-shrink: 0;
+}
+
+.properties-content {
+    flex: 1;
+    min-height: 0;
+    overflow-y: auto;
+    overscroll-behavior: contain;
 }
 
 .properties-resize-handle {
@@ -668,6 +690,7 @@
 
 .editor-properties h3 {
     margin-bottom: 1rem;
+    flex-shrink: 0;
 }
 
 .property-group {
@@ -1402,6 +1425,7 @@
         z-index: 36;
         box-shadow: -4px 0 16px rgba(0, 0, 0, 0.16);
         padding-top: 2.4rem;
+        height: auto;
     }
 
     .editor-container.mobile-properties-open .editor-properties {

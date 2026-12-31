@@ -50,10 +50,23 @@ function watchAppearance(target, callback) {
     return observer;
 }
 
+function questionIdsForElement(element, elementId) {
+    if (window.QuestionUtils && QuestionUtils.questionsForElement) {
+        return QuestionUtils.questionsForElement(element, elementId || (element && element.id)).map(function (item) { return item.id; });
+    }
+    return (element && element.is_question) ? [elementId || element.id] : [];
+}
+
+function notifyQuestionsVisible(element, elementId) {
+    questionIdsForElement(element, elementId).forEach(function (questionId) {
+        notifyQuestionVisible(questionId);
+        triggerStopwatchStart(questionId, 'on_appear');
+    });
+}
+
 function revealQuestionIfNeeded(element) {
     if (element && element.is_question) {
-        notifyQuestionVisible(element.id);
-        triggerStopwatchStart(element.id, 'on_appear');
+        notifyQuestionsVisible(element, element.id);
     }
 }
 
@@ -179,34 +192,33 @@ document.addEventListener('DOMContentLoaded', () => {
 
     socket.on('element_control', (data) => {
         console.log('[Display] Received element_control event:', data);
-        handleElementControl(data.element_id, data.action);
+        handleElementControl(data.element_id, data.action, data.play_control_id);
     });
     
     socket.on('element_appearance_control', (data) => {
         // Handle element appearance control (show/hide)
         const elementId = data.element_id;
         const visible = data.visible;
+        if (data.version !== undefined) {
+            lastVersion = data.version;
+        }
         const element = document.getElementById(elementId);
         if (element) {
             element.style.display = visible ? 'block' : 'none';
             
-            // Check if it's a question and notify server when it becomes visible
-            if (visible && quiz && quiz.pages) {
-                quiz.pages.forEach(page => {
-                    if (page.elements && page.elements[elementId]) {
-                        const elementProps = page.elements[elementId];
-                        if (elementProps.is_question) {
-                            notifyQuestionVisible(elementId);
-                            // Check if this is a stopwatch question that should start on appear
-                            triggerStopwatchStart(elementId, 'on_appear');
-                        }
-                        const mediaStartMethod = ((elementProps.media_config || {}).start_method) || 'control';
-                        if (!window.displaySnapshot && mediaStartMethod === 'on_load'
-                            && window.MediaControlManager && window.MediaControlManager.hasPlayControls(elementProps)) {
-                            window.MediaControlManager.handleAutomaticPlayback(elementId, elementProps, Date.now());
-                        }
+            // Use the current page only. The same element id can exist on another page.
+            if (visible && quiz && quiz.pages && quiz.pages[currentPageIndex]) {
+                const elementProps = (quiz.pages[currentPageIndex].elements || {})[elementId];
+                if (elementProps) {
+                    if (elementProps.is_question) {
+                        notifyQuestionsVisible(elementProps, elementId);
                     }
-                });
+                    const mediaStartMethod = ((elementProps.media_config || {}).start_method) || 'control';
+                    if (!window.displaySnapshot && mediaStartMethod === 'on_load'
+                        && window.MediaControlManager && window.MediaControlManager.hasPlayControls(elementProps)) {
+                        window.MediaControlManager.handleAutomaticPlayback(elementId, elementProps, Date.now());
+                    }
+                }
             }
         }
     });
@@ -333,36 +345,57 @@ function notifyQuestionVisible(elementId) {
 }
 
 // Helper function to check and trigger stopwatch start for questions
-function triggerStopwatchStart(elementId, triggerType) {
+function triggerStopwatchStart(elementId, triggerType, playControlId) {
     // triggerType: 'on_appear', 'on_play', 'on_end'
     if (window.displaySnapshot) return;
     if (!socket || !window.roomCode || !quiz || !quiz.pages) return;
-    
-    // Find the question element
-    let questionElement = null;
-    for (const page of quiz.pages) {
-        if (page.elements && page.elements[elementId]) {
-            const element = page.elements[elementId];
-            if (element.is_question && element.question_config) {
-                const questionType = element.question_config.question_type;
-                if (questionType === 'stopwatch') {
-                    const timerStartMethod = element.question_config.timer_start_method || 'user';
-                    if (timerStartMethod === triggerType) {
-                        questionElement = element;
-                        break;
-                    }
-                }
-            }
+
+    const emitIfMatch = function (questionId, config, element) {
+        if (!config) return;
+        if (config.question_type !== 'stopwatch' || (config.timer_start_method || 'user') !== triggerType) return;
+        if (triggerType === 'on_play' && element && element.type === 'music_timer' && config.timer_play_control_id) {
+            if (config.timer_play_control_id !== playControlId) return;
         }
-    }
-    
-    if (questionElement) {
-        // Emit event to server to broadcast to participant room
         socket.emit('stopwatch_start_trigger', {
             room_code: window.roomCode,
-            question_id: elementId,
+            question_id: questionId,
             trigger_type: triggerType
         });
+    };
+
+    const questionsOnElement = function (page, parentId) {
+        const element = page.elements && page.elements[parentId];
+        if (!element) return null;
+        if (window.QuestionUtils && QuestionUtils.questionsForElement) {
+            return {
+                element: element,
+                questions: QuestionUtils.questionsForElement(element, parentId)
+            };
+        }
+        if (element.is_question && element.question_config) {
+            return {
+                element: element,
+                questions: [{ id: parentId, config: element.question_config }]
+            };
+        }
+        return { element: element, questions: [] };
+    };
+
+    for (const page of quiz.pages) {
+        const bundle = questionsOnElement(page, elementId);
+        if (bundle) {
+            bundle.questions.forEach(function (item) {
+                emitIfMatch(item.id, item.config, bundle.element);
+            });
+            return;
+        }
+        if (window.QuestionUtils && QuestionUtils.findQuestionOnPage) {
+            const record = QuestionUtils.findQuestionOnPage(page, elementId);
+            if (record) {
+                emitIfMatch(elementId, record.question, record.element);
+                return;
+            }
+        }
     }
 }
 window.triggerStopwatchStart = triggerStopwatchStart;
@@ -412,6 +445,9 @@ window.addEventListener('resize', () => {
 
 function renderPage(pageIndex, page) {
     const container = document.getElementById('display-content');
+    if (window.MusicTimerPlayer && window.MusicTimerPlayer.clearHeldCounts && pageIndex !== lastRenderedPage) {
+        window.MusicTimerPlayer.clearHeldCounts();
+    }
     
     if (!page) {
         console.warn('No page provided to renderPage');
@@ -518,7 +554,8 @@ function renderPage(pageIndex, page) {
         displayElements = displayElements.filter(el => {
             const elType = el.type || el.media_type;
             return elType !== 'navigation_control' && 
-                   elType !== 'audio_control' && 
+                   elType !== 'audio_control' &&
+                   elType !== 'music_timer_control' && 
                    elType !== 'answer_input' && 
                    elType !== 'answer_display';
         });
@@ -650,8 +687,7 @@ function renderPage(pageIndex, page) {
                     if (el) {
                         el.style.display = 'block';
                         if (element.is_question || elementData.is_question) {
-                            notifyQuestionVisible(element.id);
-                            triggerStopwatchStart(element.id, 'on_appear');
+                            notifyQuestionsVisible(elementData.is_question ? elementData : element, element.id);
                         }
                     }
                 } else if (appearanceMode === 'control' || liveVisible === false && appearanceMode !== 'global_delay' && appearanceMode !== 'local_delay' && appearanceMode !== 'after_previous') {
@@ -699,9 +735,7 @@ function renderPage(pageIndex, page) {
                         el.style.display = 'block';
                         // If this is a question, notify server
                         if (element.is_question) {
-                            notifyQuestionVisible(element.id);
-                            // Check if this is a stopwatch question that should start on appear
-                            triggerStopwatchStart(element.id, 'on_appear');
+                            notifyQuestionsVisible(element, element.id);
                         }
                     }
                 }
@@ -788,8 +822,9 @@ function renderPage(pageIndex, page) {
             if (element.is_question) {
                 const el = document.getElementById(element.id);
                 if (el && el.style.display !== 'none' && element.appearance_visible) {
-                    // Question is already visible, notify server
-                    notifyQuestionVisible(element.id);
+                    questionIdsForElement(element, element.id).forEach(function (questionId) {
+                        notifyQuestionVisible(questionId);
+                    });
                 }
             }
         });
@@ -800,12 +835,9 @@ function renderPage(pageIndex, page) {
     // Apply scaling to fit viewport
     applyScalingToFit(container, canvasWidth, canvasHeight);
 
-    if (window.MediaPlayer && window.MediaPlayer.preloadPage) {
-        window.MediaPlayer.preloadPage(page).then(function () {
-            resumePlayingMedia(page);
-        });
-    } else {
-        resumePlayingMedia(page);
+    reportDisplayMediaReady(page);
+    if (window.MusicTimerPlayer && window.MusicTimerPlayer.restoreHeldCounts) {
+        window.MusicTimerPlayer.restoreHeldCounts();
     }
     container.setAttribute('data-rendered', 'true');
     
@@ -837,6 +869,57 @@ function findElementData(elementId) {
     return null;
 }
 
+function reportDisplayMediaReady(page) {
+    const pageIndex = typeof currentPageIndex === 'number' ? currentPageIndex : 0;
+    const finish = function () { resumePlayingMedia(page); };
+    if (!page || !page.elements || !window.MediaPlayer || !window.MediaPlayer.whenPlayable) {
+        if (window.MediaPlayer && window.MediaPlayer.preloadPage) {
+            window.MediaPlayer.preloadPage(page).then(finish);
+        } else {
+            finish();
+        }
+        return;
+    }
+    const jobs = [];
+    Object.keys(page.elements).forEach(function (elementId) {
+        const elementData = Object.assign({ id: elementId }, page.elements[elementId]);
+        if (!window.MediaPlayer.isTrackedMedia(elementData)) return;
+        if (!window.displaySnapshot && socket && window.roomCode) {
+            socket.emit('media_load_state', {
+                room_code: window.roomCode,
+                element_id: elementId,
+                ready: false,
+                page_index: pageIndex
+            });
+        }
+        jobs.push(window.MediaPlayer.whenPlayable(elementId, elementData, function (percent) {
+            if (currentPageIndex !== pageIndex) return;
+            if (!window.displaySnapshot && socket && window.roomCode) {
+                socket.emit('media_load_state', {
+                    room_code: window.roomCode,
+                    element_id: elementId,
+                    ready: false,
+                    percent: percent,
+                    page_index: pageIndex
+                });
+            }
+        }).then(function () {
+            if (currentPageIndex !== pageIndex) return;
+            if (!window.displaySnapshot && socket && window.roomCode) {
+                socket.emit('media_load_state', {
+                    room_code: window.roomCode,
+                    element_id: elementId,
+                    ready: true,
+                    page_index: pageIndex
+                });
+            }
+        }).catch(function (err) {
+            console.warn('[Display] Media not ready:', elementId, err);
+        }));
+    });
+    Promise.all(jobs).then(finish);
+}
+
 function notifyMediaEnded(elementId) {
     if (!window.displaySnapshot && socket && window.roomCode) {
         socket.emit('media_finished', {
@@ -845,19 +928,15 @@ function notifyMediaEnded(elementId) {
         });
     }
     const qElement = findElementData(elementId);
-    if (qElement && qElement.is_question && qElement.question_config) {
-        const questionType = qElement.question_config.question_type;
-        const timerStartMethod = qElement.question_config.timer_start_method || 'user';
-        if (questionType === 'stopwatch' && timerStartMethod === 'on_end') {
-            triggerStopwatchStart(elementId, 'on_end');
-        }
+    if (qElement && qElement.is_question) {
+        triggerStopwatchStart(elementId, 'on_end');
     }
     if (window.MediaControlManager && window.MediaControlManager.notifyMediaFinished) {
         window.MediaControlManager.notifyMediaFinished(elementId);
     }
 }
 
-function onDisplayMediaStarted(elementId) {
+function onDisplayMediaStarted(elementId, playControlId) {
     if (!window.displaySnapshot && socket && window.roomCode) {
         socket.emit('media_started', {
             room_code: window.roomCode,
@@ -867,7 +946,7 @@ function onDisplayMediaStarted(elementId) {
     if (window.MediaControlManager && window.MediaControlManager.notifyMediaStarted) {
         window.MediaControlManager.notifyMediaStarted(elementId);
     }
-    triggerStopwatchStart(elementId, 'on_play');
+    triggerStopwatchStart(elementId, 'on_play', playControlId);
 }
 
 function playDisplayMedia(elementId) {
@@ -910,13 +989,13 @@ function resumePlayingMedia(page) {
     if (!page || !page.elements) return;
     Object.keys(page.elements).forEach(function (elementId) {
         const elementData = page.elements[elementId];
-        if (elementData && elementData.media_playing) {
+        if (elementData && elementData.media_playing && elementData.type !== 'music_timer') {
             playDisplayMedia(elementId);
         }
     });
 }
 
-function handleElementControl(elementId, action) {
+function handleElementControl(elementId, action, playControlId) {
     // elementId from socket is the exact key from JSON (e.g., "element-1767163527725")
     // The runtime renderer uses element.id directly as the container ID (no prefix)
     console.log('[handleElementControl] Called with elementId:', elementId, 'action:', action);
@@ -969,6 +1048,17 @@ function handleElementControl(elementId, action) {
             element.style.display = 'none';
             break;
         case 'play':
+            const timerData = findElementData(baseId);
+            if (timerData && timerData.type === 'music_timer' && window.MusicTimerPlayer) {
+                window.MusicTimerPlayer.play(baseId, timerData, playControlId, {
+                    onStarted: function (_id, controlId) { onDisplayMediaStarted(baseId, controlId || playControlId); },
+                    onEnded: function () { notifyMediaEnded(baseId); },
+                    onStopped: function () { notifyMediaEnded(baseId); }
+                }).catch(function (err) {
+                    console.error('[Display] Music Timer play failed:', err);
+                });
+                break;
+            }
             const counterText = element.querySelector(`#counter-text-${baseId}`);
             if (counterText && window.CounterManager) {
                 const elementData = findElementData(baseId);
@@ -987,6 +1077,12 @@ function handleElementControl(elementId, action) {
             }
             break;
         case 'pause':
+            const pauseData = findElementData(baseId);
+            if (pauseData && pauseData.type === 'music_timer' && window.MusicTimerPlayer) {
+                window.MusicTimerPlayer.stop(baseId, false);
+                notifyMediaEnded(baseId);
+                break;
+            }
             if (window.CounterManager && window.CounterManager.isCounterRunning && window.CounterManager.isCounterRunning(baseId)) {
                 window.CounterManager.stopCounter(baseId);
             } else if (window.MediaPlayer && window.MediaPlayer.pause) {

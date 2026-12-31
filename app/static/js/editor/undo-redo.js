@@ -247,15 +247,15 @@
                     }
                     
                     if (state.type === 'answer_input' && view === 'participant') {
-                        if (!viewData.local_element_configs[parentId].answer_input_config) {
-                            viewData.local_element_configs[parentId].answer_input_config = {};
-                        }
-                        Object.assign(viewData.local_element_configs[parentId].answer_input_config, state.config);
+                        const answerInputConfig = (window.QuestionUtils && QuestionUtils.childLayoutConfig)
+                            ? QuestionUtils.childLayoutConfig(viewData, { parent_id: parentId, question_id: state.question_id || parentId, type: 'answer_input' }, 'answer_input_config', true)
+                            : (viewData.local_element_configs[parentId].answer_input_config || (viewData.local_element_configs[parentId].answer_input_config = {}));
+                        Object.assign(answerInputConfig, state.config);
                     } else if (state.type === 'answer_display' && view === 'control') {
-                        if (!viewData.local_element_configs[parentId].answer_display_config) {
-                            viewData.local_element_configs[parentId].answer_display_config = {};
-                        }
-                        Object.assign(viewData.local_element_configs[parentId].answer_display_config, state.config);
+                        const answerDisplayConfig = (window.QuestionUtils && QuestionUtils.childLayoutConfig)
+                            ? QuestionUtils.childLayoutConfig(viewData, { parent_id: parentId, question_id: state.question_id || parentId, type: 'answer_display' }, 'answer_display_config', true)
+                            : (viewData.local_element_configs[parentId].answer_display_config || (viewData.local_element_configs[parentId].answer_display_config = {}));
+                        Object.assign(answerDisplayConfig, state.config);
                     } else if (state.type === 'audio_control' && view === 'control') {
                         if (!viewData.local_element_configs[parentId].control_config) {
                             viewData.local_element_configs[parentId].control_config = {};
@@ -362,6 +362,7 @@
                 elementId: elementId,
                 type: element.type,
                 parent_id: element.parent_id,
+                question_id: element.question_id || element.parent_id,
                 view: view,
                 properties: this.deepClone(element.properties || {}),
                 config: {},
@@ -378,9 +379,15 @@
                     const parentId = element.parent_id;
                     if (viewData.local_element_configs[parentId]) {
                         if (element.type === 'answer_input' && view === 'participant') {
-                            state.config = this.deepClone(viewData.local_element_configs[parentId].answer_input_config || {});
+                            const answerInputConfig = (window.QuestionUtils && QuestionUtils.childLayoutConfig)
+                                ? QuestionUtils.childLayoutConfig(viewData, element, 'answer_input_config', false)
+                                : (viewData.local_element_configs[parentId].answer_input_config || {});
+                            state.config = this.deepClone(answerInputConfig || {});
                         } else if (element.type === 'answer_display' && view === 'control') {
-                            state.config = this.deepClone(viewData.local_element_configs[parentId].answer_display_config || {});
+                            const answerDisplayConfig = (window.QuestionUtils && QuestionUtils.childLayoutConfig)
+                                ? QuestionUtils.childLayoutConfig(viewData, element, 'answer_display_config', false)
+                                : (viewData.local_element_configs[parentId].answer_display_config || {});
+                            state.config = this.deepClone(answerDisplayConfig || {});
                         } else if (element.type === 'audio_control' && view === 'control') {
                             state.config = this.deepClone(viewData.local_element_configs[parentId].control_config || {});
                         }

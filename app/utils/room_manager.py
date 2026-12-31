@@ -39,6 +39,8 @@ def _save_room_state(room_code, room_data):
                     participant_copy.pop('socket_id', None)  # Remove socket_id
                     participants_copy[pid] = participant_copy
                 room_copy[key] = participants_copy
+            elif key in ('media_ready', 'media_percent', 'media_load_by_display'):
+                continue
             else:
                 room_copy[key] = value
         
@@ -439,7 +441,7 @@ def build_room_snapshot(room, include_answers=False, include_quiz=False):
     for element_id, element in elements.items():
         if 'appearance_visible' in element:
             visibility[element_id] = element.get('appearance_visible')
-        if (element.get('type') in ['audio', 'video', 'counter'] or
+        if (element.get('type') in ['audio', 'video', 'counter', 'music_timer'] or
                 element.get('media_type') in ['audio', 'video']):
             media_playing[element_id] = bool(element.get('media_playing'))
 
@@ -453,6 +455,8 @@ def build_room_snapshot(room, include_answers=False, include_quiz=False):
         'running': not bool(room.get('ended', False)),
         'visibility': visibility,
         'media_playing': media_playing,
+        'media_ready': room.get('media_ready') or {},
+        'media_percent': room.get('media_percent') or {},
         'stopwatch_started': room.get('stopwatch_started') or {},
         'answer_overlay': overlay if include_answers else {
             'visible': bool(overlay.get('visible')),

@@ -184,7 +184,13 @@ QuestionTypes.ImageClick.ControlView = (function() {
             imageWrapper.id = `image-wrapper-${questionId}`;
             
             const img = document.createElement('img');
-            img.src = imageSrc.startsWith('/') || imageSrc.startsWith('http') ? imageSrc : '/api/media/serve/' + imageSrc;
+            const rawImageSrc = imageSrc.startsWith('/') || imageSrc.startsWith('http') || imageSrc.startsWith('blob:') || imageSrc.startsWith('data:')
+                ? imageSrc
+                : '/api/media/serve/' + imageSrc;
+            // Live /quizia pages must keep the media URL under the app prefix.
+            img.src = (window.UrlUtils && window.UrlUtils.normalizeMediaUrl)
+                ? window.UrlUtils.normalizeMediaUrl(rawImageSrc)
+                : rawImageSrc;
             img.style.cssText = 'width: 100%; height: auto; display: block; max-width: 800px; object-fit: contain;';
             img.id = `image-click-display-${questionId}`;
             
