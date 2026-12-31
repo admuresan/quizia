@@ -20,6 +20,13 @@
         renderCanvas: function() {
             const displayableArea = document.getElementById('displayable-area');
             if (!displayableArea) return;
+
+            // Write the canvas that is currently on screen back into that page/view
+            // before anything rebuilds from JSON. View and page switches change the
+            // current view first, so this must use the last rendered page and view.
+            if (Editor.flushLiveEditorState && this._renderedPageIndex !== undefined && this._renderedPageIndex !== null) {
+                Editor.flushLiveEditorState(this._renderedPageIndex, this._renderedView);
+            }
             
             // Preserve scroll position and zoom before clearing
             const scrollArea = document.querySelector('.canvas-scroll-area');
@@ -81,12 +88,16 @@
             if (page.page_type === 'status_page' && currentView === 'display') {
                 this.renderStatusPagePlaceholder(displayableArea);
                 this.renderProperties();
+                this._renderedPageIndex = currentPageIndex;
+                this._renderedView = currentView;
                 return;
             }
             
             if (page.page_type === 'result_page' && currentView === 'display') {
                 this.renderResultsPagePlaceholder(displayableArea);
                 this.renderProperties();
+                this._renderedPageIndex = currentPageIndex;
+                this._renderedView = currentView;
                 return;
             }
 
@@ -251,6 +262,8 @@
             
             // Render properties
             this.renderProperties();
+            this._renderedPageIndex = currentPageIndex;
+            this._renderedView = currentView;
         },
         
         renderParticipantHeader: function(displayableArea) {
@@ -763,6 +776,13 @@
         renderCanvas: function() {
             const displayableArea = document.getElementById('displayable-area');
             if (!displayableArea) return;
+
+            // Write the canvas that is currently on screen back into that page/view
+            // before anything rebuilds from JSON. View and page switches change the
+            // current view first, so this must use the last rendered page and view.
+            if (Editor.flushLiveEditorState && this._renderedPageIndex !== undefined && this._renderedPageIndex !== null) {
+                Editor.flushLiveEditorState(this._renderedPageIndex, this._renderedView);
+            }
             
             // Preserve scroll position and zoom before clearing
             const scrollArea = document.querySelector('.canvas-scroll-area');
@@ -824,12 +844,16 @@
             if (page.page_type === 'status_page' && currentView === 'display') {
                 this.renderStatusPagePlaceholder(displayableArea);
                 this.renderProperties();
+                this._renderedPageIndex = currentPageIndex;
+                this._renderedView = currentView;
                 return;
             }
             
             if (page.page_type === 'result_page' && currentView === 'display') {
                 this.renderResultsPagePlaceholder(displayableArea);
                 this.renderProperties();
+                this._renderedPageIndex = currentPageIndex;
+                this._renderedView = currentView;
                 return;
             }
 
@@ -994,6 +1018,8 @@
             
             // Render properties
             this.renderProperties();
+            this._renderedPageIndex = currentPageIndex;
+            this._renderedView = currentView;
         },
         
         renderParticipantHeader: function(displayableArea) {

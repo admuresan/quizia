@@ -13,6 +13,9 @@ let currentQuiz = {
 let currentPageIndex = 0;
 let selectedElement = null;
 let currentView = 'display'; // 'display', 'participant', or 'control'
+if (typeof Editor === 'undefined') {
+    window.Editor = {};
+}
 
 // Helper functions to get/set view-specific settings
 // Canvas size comes from page.views[view].view_config.size (single source of truth)
@@ -172,13 +175,120 @@ function savePageIndexToCookie() {
     return false;
 }
 
+function readDomLayout(elementId) {
+    const dom = document.getElementById(elementId);
+    if (!dom) return null;
+    const width = parseFloat(dom.style.width);
+    const height = parseFloat(dom.style.height);
+    const x = parseFloat(dom.style.left);
+    const y = parseFloat(dom.style.top);
+    const transform = dom.style.transform || '';
+    const rotateMatch = transform.match(/rotate\((-?\d+(?:\.\d+)?)deg\)/);
+    return {
+        x: Number.isFinite(x) ? x : null,
+        y: Number.isFinite(y) ? y : null,
+        width: Number.isFinite(width) && width > 0 ? width : null,
+        height: Number.isFinite(height) && height > 0 ? height : null,
+        rotation: rotateMatch ? (parseFloat(rotateMatch[1]) || 0) : null
+    };
+}
+
+function writeLayoutToConfig(config, layout) {
+    if (!config || !layout) return;
+    if (layout.x !== null) config.x = layout.x;
+    if (layout.y !== null) config.y = layout.y;
+    if (layout.width !== null) config.width = layout.width;
+    if (layout.height !== null) config.height = layout.height;
+    if (layout.rotation !== null) config.rotation = layout.rotation;
+}
+
+function configForViewElement(page, viewName, element) {
+    if (!page || !element) return null;
+    if (!page.views) page.views = {};
+    if (!page.views[viewName]) {
+        page.views[viewName] = { view_config: {}, local_element_configs: {} };
+    }
+    const view = page.views[viewName];
+    if (element.type === 'appearance_control') {
+        if (!view.appearance_control_modal) view.appearance_control_modal = {};
+        return view.appearance_control_modal;
+    }
+    if (!view.local_element_configs) view.local_element_configs = {};
+    const ownerId = element.parent_id || element.id;
+    if (!view.local_element_configs[ownerId]) {
+        view.local_element_configs[ownerId] = { config: {} };
+    }
+    const localConfig = view.local_element_configs[ownerId];
+    if (element.type === 'answer_input') {
+        if (!localConfig.answer_input_config) localConfig.answer_input_config = {};
+        return localConfig.answer_input_config;
+    }
+    if (element.type === 'answer_display') {
+        if (!localConfig.answer_display_config) localConfig.answer_display_config = {};
+        return localConfig.answer_display_config;
+    }
+    if (element.type === 'audio_control') {
+        if (!localConfig.control_config) localConfig.control_config = {};
+        return localConfig.control_config;
+    }
+    if (!localConfig.config) localConfig.config = {};
+    return localConfig.config;
+}
+
+function applyLayoutToElement(element, layout) {
+    if (!element || !layout) return;
+    if (layout.x !== null) element.x = layout.x;
+    if (layout.y !== null) element.y = layout.y;
+    if (layout.width !== null) element.width = layout.width;
+    if (layout.height !== null) element.height = layout.height;
+    if (layout.rotation !== null) element.rotation = layout.rotation;
+}
+
+// Copy the live canvas and any in-progress property edits into the quiz JSON.
+// Redraws and saves must read this flushed state, never a stale panel or canvas.
+function flushLiveEditorState(pageIndex, viewName) {
+    if (!currentQuiz || !currentQuiz.pages) return;
+    const renderer = Editor.CanvasRenderer || {};
+    const flushPageIndex = pageIndex !== undefined && pageIndex !== null
+        ? pageIndex
+        : (renderer._renderedPageIndex !== undefined && renderer._renderedPageIndex !== null
+            ? renderer._renderedPageIndex
+            : currentPageIndex);
+    const flushView = viewName || renderer._renderedView || currentView;
+    const page = currentQuiz.pages[flushPageIndex];
+    if (!page) return;
+
+    if (Editor.PropertiesPanel && Editor.PropertiesPanel.persistLiveEdits) {
+        Editor.PropertiesPanel.persistLiveEdits(flushPageIndex);
+    }
+
+    if (!Editor.QuizStructure || !Editor.QuizStructure.getViewElements) return;
+    const viewElements = Editor.QuizStructure.getViewElements(page, flushView) || [];
+    viewElements.forEach(element => {
+        const layout = readDomLayout(element.id);
+        if (!layout) return;
+        const config = configForViewElement(page, flushView, element);
+        writeLayoutToConfig(config, layout);
+        if (selectedElement && selectedElement.id === element.id) {
+            applyLayoutToElement(selectedElement, layout);
+        }
+    });
+}
+
+Editor.flushLiveEditorState = flushLiveEditorState;
+Editor.autosaveQuiz = function() {
+    return autosaveQuiz();
+};
+
 async function autosaveQuiz() {
+    flushLiveEditorState();
     const name = document.getElementById('quiz-name').value.trim();
     await Editor.QuizStorage.autosaveQuiz(currentQuiz, name);
 }
 
 // Force save - recreates the save file from scratch
 async function forceSaveQuiz() {
+    flushLiveEditorState();
     const name = document.getElementById('quiz-name').value.trim();
     if (!name || !name.trim()) {
         alert('Please enter a quiz name before saving.');
@@ -355,11 +465,11 @@ function updateElementConfigInQuiz(element) {
                 view.local_element_configs[parentId].control_config = {};
             }
             // Save coordinates as absolute pixel values from top-left corner of canvas (0,0 = top-left)
-            view.local_element_configs[parentId].control_config.x = element.x || 0;
-            view.local_element_configs[parentId].control_config.y = element.y || 0;
-            view.local_element_configs[parentId].control_config.width = element.width || 400;
-            view.local_element_configs[parentId].control_config.height = element.height || 80;
-            view.local_element_configs[parentId].control_config.rotation = element.rotation || 0;
+            view.local_element_configs[parentId].control_config.x = (element.x !== undefined && element.x !== null) ? element.x : 0;
+            view.local_element_configs[parentId].control_config.y = (element.y !== undefined && element.y !== null) ? element.y : 0;
+            view.local_element_configs[parentId].control_config.width = (element.width !== undefined && element.width !== null) ? element.width : 400;
+            view.local_element_configs[parentId].control_config.height = (element.height !== undefined && element.height !== null) ? element.height : 80;
+            view.local_element_configs[parentId].control_config.rotation = (element.rotation !== undefined && element.rotation !== null) ? element.rotation : 0;
         }
         return; // Child elements don't have their own entries
     }
@@ -404,23 +514,20 @@ function updateElementConfigInQuiz(element) {
         if (!localConfig.config) {
             localConfig.config = {};
         }
-        localConfig.config.x = element.x || 0;
-        localConfig.config.y = element.y || 0;
-        localConfig.config.width = element.width || 100;
-        localConfig.config.height = element.height || 100;
-        localConfig.config.rotation = element.rotation || 0;
+        localConfig.config.x = element.x !== undefined && element.x !== null ? element.x : 0;
+        localConfig.config.y = element.y !== undefined && element.y !== null ? element.y : 0;
+        localConfig.config.width = element.width !== undefined && element.width !== null ? element.width : 100;
+        localConfig.config.height = element.height !== undefined && element.height !== null ? element.height : 100;
+        localConfig.config.rotation = element.rotation !== undefined && element.rotation !== null ? element.rotation : 0;
     } else if (elementView === 'participant') {
-        // For participant view, only questions have configs
-        if (element.is_question) {
-            if (!localConfig.config) {
-                localConfig.config = {};
-            }
-            localConfig.config.x = element.x || 0;
-            localConfig.config.y = element.y || 0;
-            localConfig.config.width = element.width || 100;
-            localConfig.config.height = element.height || 100;
-            localConfig.config.rotation = element.rotation || 0;
+        if (!localConfig.config) {
+            localConfig.config = {};
         }
+        localConfig.config.x = element.x !== undefined && element.x !== null ? element.x : 0;
+        localConfig.config.y = element.y !== undefined && element.y !== null ? element.y : 0;
+        localConfig.config.width = element.width !== undefined && element.width !== null ? element.width : 100;
+        localConfig.config.height = element.height !== undefined && element.height !== null ? element.height : 100;
+        localConfig.config.rotation = element.rotation !== undefined && element.rotation !== null ? element.rotation : 0;
     } else if (elementView === 'control') {
         // For control view, handle appearance_control as special case (appearance_control_modal)
         if (element.type === 'appearance_control') {
@@ -428,24 +535,20 @@ function updateElementConfigInQuiz(element) {
             if (!view.appearance_control_modal) {
                 view.appearance_control_modal = {};
             }
-            view.appearance_control_modal.x = element.x || 50;
-            view.appearance_control_modal.y = element.y || 100;
-            view.appearance_control_modal.width = element.width || 400;
-            view.appearance_control_modal.height = element.height || 300;
-            view.appearance_control_modal.rotation = element.rotation || 0;
+            view.appearance_control_modal.x = element.x !== undefined && element.x !== null ? element.x : 50;
+            view.appearance_control_modal.y = element.y !== undefined && element.y !== null ? element.y : 100;
+            view.appearance_control_modal.width = element.width !== undefined && element.width !== null ? element.width : 400;
+            view.appearance_control_modal.height = element.height !== undefined && element.height !== null ? element.height : 300;
+            view.appearance_control_modal.rotation = element.rotation !== undefined && element.rotation !== null ? element.rotation : 0;
         } else {
-            // For control view, questions have config (only position/size)
-            const elementData = page.elements[element.id];
-            if (elementData && elementData.is_question) {
-                if (!localConfig.config) {
-                    localConfig.config = {};
-                }
-                localConfig.config.x = element.x || 0;
-                localConfig.config.y = element.y || 0;
-                localConfig.config.width = element.width || 600;
-                localConfig.config.height = element.height || 300;
-                localConfig.config.rotation = element.rotation || 0;
+            if (!localConfig.config) {
+                localConfig.config = {};
             }
+            localConfig.config.x = element.x !== undefined && element.x !== null ? element.x : 0;
+            localConfig.config.y = element.y !== undefined && element.y !== null ? element.y : 0;
+            localConfig.config.width = element.width !== undefined && element.width !== null ? element.width : 600;
+            localConfig.config.height = element.height !== undefined && element.height !== null ? element.height : 300;
+            localConfig.config.rotation = element.rotation !== undefined && element.rotation !== null ? element.rotation : 0;
         }
     }
 }
@@ -746,13 +849,30 @@ document.addEventListener('DOMContentLoaded', () => {
         autosaveQuiz();
     }
 
+    function isEditingTextField(event) {
+        const nodes = [document.activeElement, event && event.target];
+        for (let i = 0; i < nodes.length; i++) {
+            const node = nodes[i];
+            if (!node) continue;
+            if (node.tagName === 'INPUT' || node.tagName === 'TEXTAREA' || node.tagName === 'SELECT') {
+                return true;
+            }
+            if (node.isContentEditable) {
+                return true;
+            }
+            if (node.closest && node.closest('.richtext-editor, [contenteditable="true"]')) {
+                return true;
+            }
+        }
+        return false;
+    }
+
     function editorPasteAllowed(event) {
         if (window.ImagePasteModal && window.ImagePasteModal.isOpen && window.ImagePasteModal.isOpen()) {
             return false;
         }
-        const target = event.target;
-        if (!target) return true;
-        if (target.tagName === 'INPUT' || target.tagName === 'TEXTAREA') {
+        // While the rich text editor or another field has focus, paste belongs there.
+        if (isEditingTextField(event)) {
             return false;
         }
         return true;
@@ -1884,7 +2004,15 @@ function updateElementItemsState() {
 
 // Canvas rendering now in Editor.CanvasRenderer module
 function renderCanvas() {
+    const renderer = Editor.CanvasRenderer;
+    if (renderer && renderer._renderedPageIndex !== undefined && renderer._renderedPageIndex !== null) {
+        flushLiveEditorState(renderer._renderedPageIndex, renderer._renderedView);
+    }
     Editor.CanvasRenderer.renderCanvas();
+    if (Editor.CanvasRenderer) {
+        Editor.CanvasRenderer._renderedPageIndex = currentPageIndex;
+        Editor.CanvasRenderer._renderedView = currentView;
+    }
     // Update element items state based on current page type
     updateElementItemsState();
 }

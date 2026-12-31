@@ -26,45 +26,24 @@
             this.updateElementConfigInQuiz = updateElementConfigInQuiz;
         },
         
-        render: function() {
+        persistLiveEdits: function(pageIndex) {
             const panel = document.getElementById('properties-panel');
             if (!panel) return;
-            
+
             const selectedElement = this.getSelectedElement ? this.getSelectedElement() : null;
+            const currentQuiz = this.getCurrentQuiz ? this.getCurrentQuiz() : null;
+            const currentPageIndex = pageIndex !== undefined && pageIndex !== null
+                ? pageIndex
+                : (this.getCurrentPageIndex ? this.getCurrentPageIndex() : 0);
+            const page = currentQuiz && currentQuiz.pages && currentQuiz.pages[currentPageIndex];
+            if (!page) return;
+
             const activeEditor = panel.querySelector('.richtext-editor, [contenteditable="true"]');
-            const editingSameElement = !!(activeEditor && selectedElement && activeEditor.dataset.elementId === selectedElement.id);
-
-            // Don't re-render if font size dropdown is currently open/interacting
-            const activeSelect = panel.querySelector('select[data-interacting="true"]');
-            if (editingSameElement && activeSelect) {
-                return;
-            }
-            
-            // Don't re-render if question title input is currently being edited
-            const activeInput = panel.querySelector('input[data-interacting="true"]');
-            if (editingSameElement && activeInput) {
-                return;
-            }
-            
-            // Keep the current rich text editor only while the same element is still selected.
-            // Clicking another element must rebuild the panel so focus can move.
-            if (editingSameElement && (activeEditor.dataset.interacting === 'true' || document.activeElement === activeEditor)) {
-                return;
-            }
-            if (activeEditor && document.activeElement === activeEditor) {
-                activeEditor.dataset.interacting = 'false';
-                activeEditor.blur();
-            }
-
-            // Keep typed rich text even if the panel rebuilds from an older element copy.
             if (activeEditor && activeEditor.classList.contains('richtext-editor') && activeEditor.dataset.elementId) {
-                const currentQuiz = this.getCurrentQuiz ? this.getCurrentQuiz() : null;
-                const currentPageIndex = this.getCurrentPageIndex ? this.getCurrentPageIndex() : 0;
-                const page = currentQuiz && currentQuiz.pages && currentQuiz.pages[currentPageIndex];
                 const editorElementId = activeEditor.dataset.elementId;
-                const editorBelongsHere = page && Editor.QuizStructure && Editor.QuizStructure.elementBelongsToPage
+                const editorBelongsHere = Editor.QuizStructure && Editor.QuizStructure.elementBelongsToPage
                     ? Editor.QuizStructure.elementBelongsToPage(page, { id: editorElementId })
-                    : !!(page && page.elements && page.elements[editorElementId]);
+                    : !!(page.elements && page.elements[editorElementId]);
                 if (editorBelongsHere && page.elements[editorElementId]) {
                     if (!page.elements[editorElementId].properties) {
                         page.elements[editorElementId].properties = {};
@@ -77,49 +56,57 @@
                 }
             }
 
-            // Keep a typed question title even if the panel rebuilds before blur.
+            const syncSelectedLayoutFromCanvas = () => {
+                if (!selectedElement || !selectedElement.id) return;
+                const dom = document.getElementById(selectedElement.id);
+                if (!dom) return;
+                const width = parseFloat(dom.style.width);
+                const height = parseFloat(dom.style.height);
+                const x = parseFloat(dom.style.left);
+                const y = parseFloat(dom.style.top);
+                if (Number.isFinite(x)) selectedElement.x = x;
+                if (Number.isFinite(y)) selectedElement.y = y;
+                if (Number.isFinite(width) && width > 0) selectedElement.width = width;
+                if (Number.isFinite(height) && height > 0) selectedElement.height = height;
+            };
+
             const questionTitleInput = panel.querySelector('input[data-question-title="true"]');
             const questionTitleElementId = questionTitleInput && questionTitleInput.dataset.elementId;
             if (questionTitleInput && questionTitleElementId) {
-                const currentQuiz = this.getCurrentQuiz ? this.getCurrentQuiz() : null;
-                const currentPageIndex = this.getCurrentPageIndex ? this.getCurrentPageIndex() : 0;
-                const page = currentQuiz && currentQuiz.pages && currentQuiz.pages[currentPageIndex];
-                const titleBelongsHere = page && Editor.QuizStructure && Editor.QuizStructure.elementBelongsToPage
+                const titleBelongsHere = Editor.QuizStructure && Editor.QuizStructure.elementBelongsToPage
                     ? Editor.QuizStructure.elementBelongsToPage(page, selectedElement)
-                    : !!(page && page.elements && selectedElement && page.elements[selectedElement.id]);
+                    : !!(page.elements && selectedElement && page.elements[selectedElement.id]);
                 if (selectedElement && selectedElement.id === questionTitleElementId && titleBelongsHere) {
                     selectedElement.question_title = questionTitleInput.value;
                     if (!selectedElement.question_config) {
                         selectedElement.question_config = {};
                     }
                     selectedElement.question_config.question_title = questionTitleInput.value;
-                    if (page && Editor.QuizStructure && Editor.QuizStructure.setPageElement) {
+                    syncSelectedLayoutFromCanvas();
+                    if (Editor.QuizStructure && Editor.QuizStructure.setPageElement) {
                         currentQuiz.pages[currentPageIndex] = Editor.QuizStructure.setPageElement(page, selectedElement);
                     }
-                } else if (page && page.elements && page.elements[questionTitleElementId] && page.elements[questionTitleElementId].question_config) {
+                } else if (page.elements && page.elements[questionTitleElementId] && page.elements[questionTitleElementId].question_config) {
                     page.elements[questionTitleElementId].question_config.question_title = questionTitleInput.value;
                 }
             }
 
-            // Keep a typed or chosen correct answer even if the panel rebuilds before blur.
             const persistCorrectAnswerValue = (elementId, value) => {
                 if (!elementId) return;
-                const currentQuiz = this.getCurrentQuiz ? this.getCurrentQuiz() : null;
-                const currentPageIndex = this.getCurrentPageIndex ? this.getCurrentPageIndex() : 0;
-                const page = currentQuiz && currentQuiz.pages && currentQuiz.pages[currentPageIndex];
-                const answerBelongsHere = page && Editor.QuizStructure && Editor.QuizStructure.elementBelongsToPage
+                const answerBelongsHere = Editor.QuizStructure && Editor.QuizStructure.elementBelongsToPage
                     ? Editor.QuizStructure.elementBelongsToPage(page, selectedElement)
-                    : !!(page && page.elements && selectedElement && page.elements[selectedElement.id]);
+                    : !!(page.elements && selectedElement && page.elements[selectedElement.id]);
                 if (selectedElement && selectedElement.id === elementId && answerBelongsHere) {
                     if (!selectedElement.question_config) {
                         selectedElement.question_config = {};
                     }
                     selectedElement.question_config.question_correct_answer = value;
                     selectedElement.question_correct_answer = value;
-                    if (page && Editor.QuizStructure && Editor.QuizStructure.setPageElement) {
+                    syncSelectedLayoutFromCanvas();
+                    if (Editor.QuizStructure && Editor.QuizStructure.setPageElement) {
                         currentQuiz.pages[currentPageIndex] = Editor.QuizStructure.setPageElement(page, selectedElement);
                     }
-                } else if (page && page.elements && page.elements[elementId]) {
+                } else if (page.elements && page.elements[elementId]) {
                     if (!page.elements[elementId].question_config) {
                         page.elements[elementId].question_config = {};
                     }
@@ -144,6 +131,63 @@
                     .filter(checkbox => checkbox.checked)
                     .map(checkbox => checkbox.value);
                 persistCorrectAnswerValue(checkboxElementId, checkedAnswers);
+            }
+        },
+
+        render: function() {
+            const panel = document.getElementById('properties-panel');
+            if (!panel) return;
+            
+            const selectedElement = this.getSelectedElement ? this.getSelectedElement() : null;
+            const activeEditor = panel.querySelector('.richtext-editor, [contenteditable="true"]');
+            const editingSameElement = !!(activeEditor && selectedElement && activeEditor.dataset.elementId === selectedElement.id);
+
+            // Don't re-render if font size dropdown is currently open/interacting
+            const activeSelect = panel.querySelector('select[data-interacting="true"]');
+            if (editingSameElement && activeSelect) {
+                this.persistLiveEdits();
+                return;
+            }
+            
+            // Don't re-render if question title input is currently being edited
+            const activeInput = panel.querySelector('input[data-interacting="true"]');
+            if (editingSameElement && activeInput) {
+                this.persistLiveEdits();
+                return;
+            }
+            
+            // Keep the current rich text editor only while the same element is still selected.
+            // Clicking another element must rebuild the panel so focus can move.
+            if (editingSameElement && (activeEditor.dataset.interacting === 'true' || document.activeElement === activeEditor)) {
+                this.persistLiveEdits();
+                return;
+            }
+            if (activeEditor && document.activeElement === activeEditor) {
+                activeEditor.dataset.interacting = 'false';
+                activeEditor.blur();
+            }
+
+            this.persistLiveEdits();
+            if (Editor.flushLiveEditorState) {
+                Editor.flushLiveEditorState();
+            }
+            if (selectedElement && Editor.QuizStructure && Editor.QuizStructure.getViewElements) {
+                const currentQuiz = this.getCurrentQuiz ? this.getCurrentQuiz() : null;
+                const currentPageIndex = this.getCurrentPageIndex ? this.getCurrentPageIndex() : 0;
+                const currentView = this.getCurrentView ? this.getCurrentView() : 'display';
+                const page = currentQuiz && currentQuiz.pages && currentQuiz.pages[currentPageIndex];
+                const liveElements = page ? (Editor.QuizStructure.getViewElements(page, currentView) || []) : [];
+                const liveElement = liveElements.find(el => el.id === selectedElement.id);
+                if (liveElement) {
+                    selectedElement.x = liveElement.x;
+                    selectedElement.y = liveElement.y;
+                    selectedElement.width = liveElement.width;
+                    selectedElement.height = liveElement.height;
+                    selectedElement.rotation = liveElement.rotation;
+                    if (liveElement.content !== undefined) {
+                        selectedElement.content = liveElement.content;
+                    }
+                }
             }
             
             // Save scroll position before clearing panel

@@ -1328,11 +1328,11 @@
                             const defaultDims = getDefaultAnswerInputDimensions(questionType);
                             
                             currentPage.views.participant.local_element_configs[selectedElement.id].answer_input_config = {
-                                x: answerInput.x || 5,
-                                y: answerInput.y || 0,
-                                width: answerInput.width || defaultDims.width,
-                                height: answerInput.height || defaultDims.height,
-                                rotation: answerInput.rotation || 0
+                                x: answerInput.x !== undefined && answerInput.x !== null ? answerInput.x : 5,
+                                y: answerInput.y !== undefined && answerInput.y !== null ? answerInput.y : 0,
+                                width: answerInput.width !== undefined && answerInput.width !== null ? answerInput.width : defaultDims.width,
+                                height: answerInput.height !== undefined && answerInput.height !== null ? answerInput.height : defaultDims.height,
+                                rotation: answerInput.rotation !== undefined && answerInput.rotation !== null ? answerInput.rotation : 0
                             };
                         }
                         
@@ -1349,11 +1349,11 @@
                                 currentPage.views.control.local_element_configs[selectedElement.id] = { config: {} };
                             }
                             currentPage.views.control.local_element_configs[selectedElement.id].answer_display_config = {
-                                x: answerDisplay.x || 0,
-                                y: answerDisplay.y || 0,
-                                width: answerDisplay.width || 600,
-                                height: answerDisplay.height || 300,
-                                rotation: answerDisplay.rotation || 0
+                                x: answerDisplay.x !== undefined && answerDisplay.x !== null ? answerDisplay.x : 0,
+                                y: answerDisplay.y !== undefined && answerDisplay.y !== null ? answerDisplay.y : 0,
+                                width: answerDisplay.width !== undefined && answerDisplay.width !== null ? answerDisplay.width : 600,
+                                height: answerDisplay.height !== undefined && answerDisplay.height !== null ? answerDisplay.height : 300,
+                                rotation: answerDisplay.rotation !== undefined && answerDisplay.rotation !== null ? answerDisplay.rotation : 0
                             };
                         }
                     }

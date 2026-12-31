@@ -47,6 +47,9 @@
         },
 
         autosaveQuiz: async function(currentQuiz, quizName) {
+            if (Editor.flushLiveEditorState) {
+                Editor.flushLiveEditorState();
+            }
             if (!quizName || !quizName.trim()) {
                 return;
             }
@@ -148,6 +151,9 @@
         },
 
         forceSaveQuiz: async function(currentQuiz, quizName) {
+            if (Editor.flushLiveEditorState) {
+                Editor.flushLiveEditorState();
+            }
             if (!quizName || !quizName.trim()) {
                 return;
             }

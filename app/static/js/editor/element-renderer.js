@@ -729,8 +729,8 @@ Editor.ElementRenderer = (function() {
                         quiz: quiz,
                         page: page,
                         autosaveQuiz: function() {
-                            if (window.Editor && window.Editor.QuizStorage && window.Editor.QuizStorage.autosaveQuiz) {
-                                window.Editor.QuizStorage.autosaveQuiz();
+                            if (window.Editor && window.Editor.autosaveQuiz) {
+                                window.Editor.autosaveQuiz();
                             }
                         },
                         renderCanvas: function() {

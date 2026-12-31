@@ -447,6 +447,18 @@ Editor.InteractionHandlers = (function() {
                         resizeStartState = null;
                     }
                     
+                    // Keep the selected element and properties panel on the size just shown
+                    if (getSelectedElementCallback) {
+                        const selectedElement = getSelectedElementCallback();
+                        if (selectedElement && selectedElement.id === elementData.id) {
+                            selectedElement.x = elementData.x;
+                            selectedElement.y = elementData.y;
+                            selectedElement.width = elementData.width;
+                            selectedElement.height = elementData.height;
+                            updatePropertiesInputs(selectedElement);
+                        }
+                    }
+
                     // Update element config in quiz structure
                     if (updateElementConfigCallback) {
                         updateElementConfigCallback(elementData);
@@ -561,6 +573,14 @@ Editor.InteractionHandlers = (function() {
                     rotateStartState = null;
                 }
                 
+                if (getSelectedElementCallback) {
+                    const selectedElement = getSelectedElementCallback();
+                    if (selectedElement && selectedElement.id === elementData.id) {
+                        selectedElement.rotation = elementData.rotation;
+                        updatePropertiesInputs(selectedElement);
+                    }
+                }
+
                 // Update element config in quiz structure
                 if (updateElementConfigCallback) {
                     updateElementConfigCallback(elementData);

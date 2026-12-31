@@ -278,11 +278,11 @@
                     
                     // Use coordinates directly from answer_display_config (absolute pixel values from top-left of canvas)
                     // Coordinates are stored as absolute pixel values relative to the canvas (0,0 = top-left corner)
-                    const x = answerDisplayConfig && answerDisplayConfig.x !== undefined ? answerDisplayConfig.x : 0;
-                    const y = answerDisplayConfig && answerDisplayConfig.y !== undefined ? answerDisplayConfig.y : 0;
-                    const width = answerDisplayConfig && answerDisplayConfig.width !== undefined ? answerDisplayConfig.width : 600;
-                    const height = answerDisplayConfig && answerDisplayConfig.height !== undefined ? answerDisplayConfig.height : 300;
-                    const rotation = answerDisplayConfig && answerDisplayConfig.rotation !== undefined ? answerDisplayConfig.rotation : 0;
+                    const x = answerDisplayConfig && answerDisplayConfig.x !== undefined && answerDisplayConfig.x !== null ? answerDisplayConfig.x : 0;
+                    const y = answerDisplayConfig && answerDisplayConfig.y !== undefined && answerDisplayConfig.y !== null ? answerDisplayConfig.y : 0;
+                    const width = answerDisplayConfig && answerDisplayConfig.width !== undefined && answerDisplayConfig.width !== null ? answerDisplayConfig.width : 600;
+                    const height = answerDisplayConfig && answerDisplayConfig.height !== undefined && answerDisplayConfig.height !== null ? answerDisplayConfig.height : 300;
+                    const rotation = answerDisplayConfig && answerDisplayConfig.rotation !== undefined && answerDisplayConfig.rotation !== null ? answerDisplayConfig.rotation : 0;
                     
                     const answerDisplayElement = {
                         id: `${elementId}-answer-display`,
@@ -326,6 +326,7 @@
             const mergedElement = {
                 id: elementId,
                 type: elementData.type,
+                view: viewName,
                 is_question: elementData.is_question || false,
                 // Add element_name if it exists
                 element_name: elementData.element_name || null,
@@ -334,11 +335,11 @@
                 // Top-level content is the saved rich text; properties.content can lag behind
                 ...(elementData.content ? { content: elementData.content } : {}),
                 // Add positioning from local config (absolute pixel values from top-left of canvas)
-                x: config.x || 0,
-                y: config.y || 0,
-                width: config.width || 100,
-                height: config.height || 100,
-                rotation: config.rotation || 0,
+                x: config.x !== undefined && config.x !== null ? config.x : 0,
+                y: config.y !== undefined && config.y !== null ? config.y : 0,
+                width: config.width !== undefined && config.width !== null ? config.width : 100,
+                height: config.height !== undefined && config.height !== null ? config.height : 100,
+                rotation: config.rotation !== undefined && config.rotation !== null ? config.rotation : 0,
                 // Add appearance properties (appearance_order stored in element)
                 appearance_type: appearanceType,
                 appearance_mode: appearanceMode,
@@ -404,39 +405,27 @@
                 }
                 const defaultDims = getDefaultAnswerInputDimensions(questionType);
                 
-                // Read dimensions in priority order:
-                // 1. Element properties (from elementData.properties)
-                // 2. Local element config (answerInputConfig)
-                // 3. Defaults (last resort)
-                const width = (properties.width !== undefined && properties.width !== null) 
-                    ? properties.width 
-                    : (answerInputConfig.width !== undefined && answerInputConfig.width !== null)
-                        ? answerInputConfig.width
-                        : defaultDims.width;
+                // Answer input layout lives in answer_input_config. Parent properties
+                // must not override a size or position the quizmaster already set.
+                const width = (answerInputConfig.width !== undefined && answerInputConfig.width !== null)
+                    ? answerInputConfig.width
+                    : defaultDims.width;
                 
-                const height = (properties.height !== undefined && properties.height !== null)
-                    ? properties.height
-                    : (answerInputConfig.height !== undefined && answerInputConfig.height !== null)
-                        ? answerInputConfig.height
-                        : defaultDims.height;
+                const height = (answerInputConfig.height !== undefined && answerInputConfig.height !== null)
+                    ? answerInputConfig.height
+                    : defaultDims.height;
                 
-                const x = (properties.x !== undefined && properties.x !== null)
-                    ? properties.x
-                    : (answerInputConfig.x !== undefined && answerInputConfig.x !== null)
-                        ? answerInputConfig.x
-                        : 0;
+                const x = (answerInputConfig.x !== undefined && answerInputConfig.x !== null)
+                    ? answerInputConfig.x
+                    : 0;
                 
-                const y = (properties.y !== undefined && properties.y !== null)
-                    ? properties.y
-                    : (answerInputConfig.y !== undefined && answerInputConfig.y !== null)
-                        ? answerInputConfig.y
-                        : 0;
+                const y = (answerInputConfig.y !== undefined && answerInputConfig.y !== null)
+                    ? answerInputConfig.y
+                    : 0;
                 
-                const rotation = (properties.rotation !== undefined && properties.rotation !== null)
-                    ? properties.rotation
-                    : (answerInputConfig.rotation !== undefined && answerInputConfig.rotation !== null)
-                        ? answerInputConfig.rotation
-                        : 0;
+                const rotation = (answerInputConfig.rotation !== undefined && answerInputConfig.rotation !== null)
+                    ? answerInputConfig.rotation
+                    : 0;
                 
                     const answerInputElement = {
                         id: `${elementId}-answer-input`,
@@ -478,11 +467,11 @@
                 type: 'appearance_control',
                 view: 'control',
                 is_question: false,
-                x: modalConfig.x || 50,
-                y: modalConfig.y || 100,
-                width: modalConfig.width || 400,
-                height: modalConfig.height || 300,
-                rotation: modalConfig.rotation || 0,
+                x: modalConfig.x !== undefined && modalConfig.x !== null ? modalConfig.x : 50,
+                y: modalConfig.y !== undefined && modalConfig.y !== null ? modalConfig.y : 100,
+                width: modalConfig.width !== undefined && modalConfig.width !== null ? modalConfig.width : 400,
+                height: modalConfig.height !== undefined && modalConfig.height !== null ? modalConfig.height : 300,
+                rotation: modalConfig.rotation !== undefined && modalConfig.rotation !== null ? modalConfig.rotation : 0,
                 layer_order: 1000 // High layer_order so appearance control appears on top
             };
             result.push(appearanceControlElement);
@@ -561,6 +550,57 @@
         
         const elementId = element.id;
         if (!elementId) return page;
+
+        function layoutOrFallback(value, fallback) {
+            return value !== undefined && value !== null ? value : fallback;
+        }
+
+        // Appearance control is stored on the control view, not in page.elements.
+        if (element.type === 'appearance_control' || elementId === 'appearance-control-modal' || elementId === 'appearance_control_modal') {
+            if (!page.views) page.views = {};
+            if (!page.views.control) {
+                page.views.control = { view_config: {}, local_element_configs: {} };
+            }
+            const existingModal = page.views.control.appearance_control_modal || {};
+            page.views.control.appearance_control_modal = {
+                x: layoutOrFallback(element.x, layoutOrFallback(existingModal.x, 50)),
+                y: layoutOrFallback(element.y, layoutOrFallback(existingModal.y, 100)),
+                width: layoutOrFallback(element.width, layoutOrFallback(existingModal.width, 400)),
+                height: layoutOrFallback(element.height, layoutOrFallback(existingModal.height, 300)),
+                rotation: layoutOrFallback(element.rotation, layoutOrFallback(existingModal.rotation, 0))
+            };
+            return page;
+        }
+
+        // Child elements are not separate entries. Write their layout onto the parent
+        // before anything can create a page.elements record for them.
+        if (element.type === 'answer_input' || element.type === 'answer_display' || element.type === 'audio_control') {
+            const parentId = element.parent_id;
+            if (!parentId) return page;
+            if (!page.views) page.views = {};
+            const childViewName = element.type === 'answer_input' ? 'participant' : 'control';
+            if (!page.views[childViewName]) {
+                page.views[childViewName] = { view_config: {}, local_element_configs: {} };
+            }
+            const childView = page.views[childViewName];
+            if (!childView.local_element_configs) childView.local_element_configs = {};
+            if (!childView.local_element_configs[parentId]) {
+                childView.local_element_configs[parentId] = { config: {} };
+            }
+            const parentLocal = childView.local_element_configs[parentId];
+            const configKey = element.type === 'answer_input'
+                ? 'answer_input_config'
+                : (element.type === 'answer_display' ? 'answer_display_config' : 'control_config');
+            const existingChild = parentLocal[configKey] || {};
+            parentLocal[configKey] = {
+                x: layoutOrFallback(element.x, layoutOrFallback(existingChild.x, 0)),
+                y: layoutOrFallback(element.y, layoutOrFallback(existingChild.y, 0)),
+                width: layoutOrFallback(element.width, existingChild.width),
+                height: layoutOrFallback(element.height, existingChild.height),
+                rotation: layoutOrFallback(element.rotation, layoutOrFallback(existingChild.rotation, 0))
+            };
+            return page;
+        }
 
         const existingElement = page.elements && page.elements[elementId];
         const existingAppearance = (existingElement && existingElement.appearance_config) || {};
@@ -669,6 +709,18 @@
         // Save element_name directly on elementData if it exists
         if (element.element_name !== undefined) {
             elementData.element_name = element.element_name;
+        }
+
+        // Keep rich text on the element itself as well as in properties so a redraw
+        // cannot revive an older top-level copy.
+        if (element.content !== undefined && element.content !== null) {
+            elementData.content = element.content;
+            properties.content = element.content;
+        } else if (existingElement && existingElement.content) {
+            elementData.content = existingElement.content;
+            if (!properties.content) {
+                properties.content = existingElement.content;
+            }
         }
 
         if (element.media_config) {
@@ -830,92 +882,54 @@
             view.local_element_configs = {};
         }
         
-        // Only store position/size in local_element_configs (not child elements)
-        // Child elements (answer_input, answer_display, audio_control) are NOT separate entries
-        // Their positions are stored within the parent element's view config
-        
-        // Skip if this is a child element type (should not be saved as separate entry)
-        if (element.type === 'answer_input' || element.type === 'answer_display' || element.type === 'audio_control') {
-            // Don't create separate entry - child elements are handled via parent
-            return page;
+        function layoutValue(value, fallback) {
+            return value !== undefined && value !== null ? value : fallback;
         }
-        
+
+        function mergedLocalConfig(existingLocal, defaults) {
+            const existingConfig = (existingLocal && existingLocal.config) || {};
+            const nextLocal = Object.assign({}, existingLocal || {});
+            nextLocal.config = {
+                x: layoutValue(element.x, layoutValue(existingConfig.x, defaults.x)),
+                y: layoutValue(element.y, layoutValue(existingConfig.y, defaults.y)),
+                width: layoutValue(element.width, layoutValue(existingConfig.width, defaults.width)),
+                height: layoutValue(element.height, layoutValue(existingConfig.height, defaults.height)),
+                rotation: layoutValue(element.rotation, layoutValue(existingConfig.rotation, defaults.rotation))
+            };
+            return nextLocal;
+        }
+
         // For display view, use simple config (only position/size)
         if (elementView === 'display') {
             // Ensure we're adding to the display view's local_element_configs
             if (!view.local_element_configs) {
                 view.local_element_configs = {};
             }
-            view.local_element_configs[elementId] = {
-                config: {
-                    x: element.x || 0,
-                    y: element.y || 0,
-                    width: element.width || 200,
-                    height: element.height || 100,
-                    rotation: element.rotation || 0
-                }
-            };
+            view.local_element_configs[elementId] = mergedLocalConfig(
+                view.local_element_configs[elementId],
+                { x: 0, y: 0, width: 200, height: 100, rotation: 0 }
+            );
         } else if (elementView === 'participant') {
-            // For participant view, only questions have configs (only position/size)
-            if (elementData.is_question) {
-                view.local_element_configs[elementId] = {
-                    config: {
-                        x: element.x || 0,
-                        y: element.y || 0,
-                        width: element.width || 200,
-                        height: element.height || 100,
-                        rotation: element.rotation || 0
-                    }
-                };
-                // Store answer_input position within parent element's view config
-                if (element.answer_input_config) {
-                    view.local_element_configs[elementId].answer_input_config = element.answer_input_config;
-                }
+            const nextLocal = mergedLocalConfig(
+                view.local_element_configs[elementId],
+                { x: 0, y: 0, width: 200, height: 100, rotation: 0 }
+            );
+            if (element.answer_input_config) {
+                nextLocal.answer_input_config = element.answer_input_config;
             }
+            view.local_element_configs[elementId] = nextLocal;
         } else if (elementView === 'control') {
-            // For control view, questions have answer_display config (only position/size)
-            if (elementData.is_question) {
-                view.local_element_configs[elementId] = {
-                    config: {
-                        x: element.x || 0,
-                        y: element.y || 0,
-                        width: element.width || 600,
-                        height: element.height || 300,
-                        rotation: element.rotation || 0
-                    }
-                };
-                // Store answer_display position within parent element's view config
-                if (element.answer_display_config) {
-                    view.local_element_configs[elementId].answer_display_config = element.answer_display_config;
-                }
+            const nextLocal = mergedLocalConfig(
+                view.local_element_configs[elementId],
+                { x: 0, y: 0, width: 600, height: 300, rotation: 0 }
+            );
+            if (element.answer_display_config) {
+                nextLocal.answer_display_config = element.answer_display_config;
             }
-            // For media elements, store control position within parent element's view config
             if ((element.type === 'audio' || element.type === 'video') && element.control_config) {
-                if (!view.local_element_configs[elementId]) {
-                    view.local_element_configs[elementId] = {
-                        config: {
-                            x: element.x || 0,
-                            y: element.y || 0,
-                            width: element.width || 200,
-                            height: element.height || 100,
-                            rotation: element.rotation || 0
-                        }
-                    };
-                }
-                view.local_element_configs[elementId].control_config = element.control_config;
+                nextLocal.control_config = element.control_config;
             }
-            // For appearance_control elements, store their config in control view
-            if (element.type === 'appearance_control') {
-                view.local_element_configs[elementId] = {
-                    config: {
-                        x: element.x || 50,
-                        y: element.y || 100,
-                        width: element.width || 400,
-                        height: element.height || 300,
-                        rotation: element.rotation || 0
-                    }
-                };
-            }
+            view.local_element_configs[elementId] = nextLocal;
         }
         
         return page;
